@@ -1124,7 +1124,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   };
 
   let wokeDuringSetup = false;
-  const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
+  const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (
+    ignoreOffline: boolean,
+    untilOnline: boolean,
+  ) {
     // A primary attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
     let deviceOffline = (yield* connectivity.status) === "offline";
@@ -1142,7 +1145,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           break;
         case "NetworkChanged":
           if (target._tag !== "PrimaryConnectionTarget") {
-            if (next.network === "offline" && !ignoreOffline) {
+            if (next.network === "offline" ? !ignoreOffline : untilOnline) {
               return false;
             }
           } else if (next.network === "offline") {
@@ -1157,7 +1160,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         case "Wakeup":
           // An attempt that ran into a long suspension is likely stuck.
           if (next.reason === "application-active-long") {
-            return true;
+            return !untilOnline;
           }
           // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
           if (ConnectionWakeups.resetsRetryBackoff(next.reason)) {
@@ -1543,6 +1546,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     pendingRetry: Option.Option<PendingRetryTrace>,
     ignoreOffline: boolean,
+    untilOnline: boolean,
   ) {
     const ledWithLastRoute = Option.isSome(yield* Ref.get(lastRouteId));
     const pending = replacement;
@@ -1582,7 +1586,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           exit,
         })),
       ),
-      waitForEstablishmentInterrupt(ignoreOffline).pipe(
+      waitForEstablishmentInterrupt(ignoreOffline, untilOnline).pipe(
         Effect.map((resetRetry): EstablishmentEvent => ({
           _tag: "Interrupted",
           resetRetry,
@@ -1818,6 +1822,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       pendingRetry = Option.none();
     };
     let replacing = false;
+    let retryFailedProbe = false;
 
     for (;;) {
       const retryRequested = yield* Ref.getAndSet(resetRetryState, false);
@@ -1837,7 +1842,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // The platform's offline report can stay wrong after the network is back,
       // so an explicit retry still tries instead of waiting for it to change.
       const ignoreOffline = replacing || retryRequested;
-      if (currentIntent.network === "offline" && !ignoreOffline) {
+      const parks = currentIntent.network === "offline" && !ignoreOffline;
+      // The offline report can be wrong, so a retry whose live session failed its check gets one
+      // attempt before the loop parks. If that fails, or the network or the app returns first,
+      // the loop goes on as if it had parked at once.
+      const triesBeforeParking = parks && retryFailedProbe;
+      retryFailedProbe = false;
+      if (parks && !triesBeforeParking) {
         yield* clearLease;
         yield* setState(offlineState(currentIntent, generation, failureCount + 1, latestFailure));
         const applicationActivated = yield* waitForSignal;
@@ -1850,10 +1861,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
       wokeDuringSetup = false;
+      const firstRouteId = yield* Ref.get(lastRouteId);
       const outcome: AttemptOutcome = yield* Effect.acquireUseRelease(
         Scope.make(),
         (scope) =>
-          runAttempt(attempt, nextGeneration, latestFailure, pendingRetry, ignoreOffline).pipe(
+          runAttempt(
+            attempt,
+            nextGeneration,
+            latestFailure,
+            pendingRetry,
+            ignoreOffline || triesBeforeParking,
+            triesBeforeParking,
+          ).pipe(
             Scope.provide(scope),
             Effect.catchCause((cause) =>
               logUnexpectedFailure("attempt", cause).pipe(
@@ -1884,6 +1903,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (outcome.stable) {
           resetRetryLadder();
         }
+      } else if (triesBeforeParking) {
+        yield* Ref.set(lastRouteId, firstRouteId);
       }
       if (outcome._tag === "Interrupted") {
         if (outcome.resetRetry) {
@@ -1919,12 +1940,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }
 
       if (failedProbe) {
-        // The dead session took the retry, which still tries despite an offline report.
-        replacing = failedRetry;
+        retryFailedProbe = failedRetry;
         resetRetryLadder();
         yield* setState(connectingState(yield* Ref.get(intent), generation, 1, latestFailure));
         continue;
       }
+
+      if (triesBeforeParking && !outcome.established) continue;
 
       // The first loss of a live session retries almost at once; the ladder
       // still counts it, so a host that keeps dropping sessions backs off.

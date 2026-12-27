@@ -35,6 +35,27 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.retryNow(remote),
         Story.Client.awaitConnected(remote, { minGeneration: 1 }),
 
+        // A retry whose live session fails its check reconnects too, without a second tap.
+        Story.Host.setProbeBehavior(remote, { mode: "fail", message: "probe died" }),
+        Story.Client.retryNow(remote),
+        Story.settle(),
+        Story.Host.setProbeBehavior(remote, { mode: "ok" }),
+        Story.advance("1 second"),
+        Connection.expectState(remote, { phase: "connected", generation: 2 }),
+
+        // An attempt that stalled while the device was offline restarts once the network returns.
+        Story.Host.setProbeBehavior(remote, { mode: "fail", message: "probe died" }),
+        Connection.setEndpoint(remote, { socketOpenSilent: true }),
+        Story.Client.retryNow(remote),
+        Story.settle(),
+        Story.advance("1 second"),
+        Connection.expectState(remote, { phase: "connecting" }),
+        Story.Host.setProbeBehavior(remote, { mode: "ok" }),
+        Connection.setEndpoint(remote, { socketOpenSilent: false }),
+        Story.Network.setStatus("online"),
+        Connection.stepUntil(remote, { step: "100 millis", maxSteps: 20, connected: true }),
+        Connection.expectState(remote, { phase: "connected", generation: 3 }),
+
         // Explicit disconnect beats concurrent wakeups and closes socket.
         Story.Network.wakeup("application-active"),
         Story.Network.wakeup("credentials-changed"),
@@ -900,6 +921,22 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           connected: true,
         }),
         Connection.expectState(box, { generation: 4, prepared: { httpBaseUrl: relay } }),
+
+        // Once the dropped LAN has cooled down, a resume whose replacement failed leaves room for it.
+        Story.advance("5 minutes"),
+        Connection.setEndpoint(box, { origin: lan, httpSilent: false, httpNetworkError: true }),
+        Connection.setEndpoint(box, { origin: relay, socketSilent: true, httpNetworkError: true }),
+        Story.Network.wakeup("application-active-probe"),
+        Story.advance("2 seconds"),
+        Connection.expectState(box, { phase: "connected", generation: 4 }),
+        Connection.setEndpoint(box, { origin: lan, socketSilent: false, httpNetworkError: false }),
+        Story.Network.wakeup("application-active-probe"),
+        Connection.stepUntil(box, { step: "100 millis", maxSteps: 20, preparedUrlIncludes: lan }),
+        Connection.expectState(box, {
+          phase: "connected",
+          generation: 5,
+          prepared: { httpBaseUrlContains: lan },
+        }),
       );
     },
   );
