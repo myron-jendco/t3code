@@ -73,6 +73,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  LayersIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -519,6 +520,9 @@ function OpenCommandPaletteDialog(props: {
     reportFailure: false,
   });
   const stopThreadSession = useAtomCommand(threadEnvironment.stopSession, {
+    reportFailure: false,
+  });
+  const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
     reportFailure: false,
   });
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
@@ -1566,6 +1570,39 @@ function OpenCommandPaletteDialog(props: {
           });
         },
       });
+
+      actionItems.push({
+        kind: "action",
+        value: "action:new-coordinator",
+        searchTerms: [
+          "project coordinator",
+          "coordinator",
+          "model router",
+          "orchestrator",
+          "subagents",
+          "projects",
+        ],
+        title: (
+          <T>
+            New project coordinator in{" "}
+            <span className="font-semibold">
+              <Var>{activeProjectTitle}</Var>
+            </span>
+          </T>
+        ),
+        searchTitle: gt`New project coordinator in ${{ project: activeProjectTitle }}`,
+        description: gt`Orchestrator delegates to routed subagents`,
+        icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          await startNewThreadFromContext({
+            activeDraftThread,
+            activeThread: activeThread ?? undefined,
+            defaultProjectRef,
+            handleNewThread: (ref) =>
+              handleNewThread(readNewThreadProjectRef(ref), { interactionMode: "coordinator" }),
+          });
+        },
+      });
     }
 
     actionItems.push({
@@ -1576,6 +1613,60 @@ function OpenCommandPaletteDialog(props: {
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
       groups: [{ value: NEW_THREAD_IN_GROUP, label: gt`Projects`, items: projectThreadItems }],
+    });
+  }
+
+  if (activeThread || (paletteRouteTarget?.kind === "draft" && activeDraftThread)) {
+    const activeTargetInteractionMode = activeThread
+      ? activeThread.interactionMode
+      : (activeDraftThread?.interactionMode ?? "default");
+    const nextInteractionMode =
+      activeTargetInteractionMode === "coordinator" ? "default" : "coordinator";
+    actionItems.push({
+      kind: "action",
+      value: "action:toggle-coordinator-mode",
+      searchTerms: [
+        "coordinator",
+        "project coordinator",
+        "model router",
+        "orchestrator",
+        "standard mode",
+        "mode",
+      ],
+      title:
+        nextInteractionMode === "coordinator"
+          ? gt`Switch to Project coordinator mode`
+          : gt`Switch to Standard mode`,
+      description:
+        nextInteractionMode === "coordinator"
+          ? gt`Orchestrator delegates every task via routed subagents`
+          : gt`Return to direct single-agent execution`,
+      icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        const draftStore = useComposerDraftStore.getState();
+        if (activeThread) {
+          const ref = scopeThreadRef(activeThread.environmentId, activeThread.id);
+          draftStore.setInteractionMode(ref, nextInteractionMode);
+          if (nextInteractionMode === "coordinator") {
+            useRightPanelStore.getState().open(ref, "subagents");
+          }
+          await setThreadInteractionMode({
+            environmentId: activeThread.environmentId,
+            input: {
+              threadId: activeThread.id,
+              interactionMode: nextInteractionMode,
+              createdAt: new Date().toISOString(),
+            },
+          });
+          return;
+        }
+        if (paletteRouteTarget?.kind === "draft") {
+          draftStore.setInteractionMode(paletteRouteTarget.draftId, nextInteractionMode);
+          draftStore.setDraftThreadContext(paletteRouteTarget.draftId, {
+            interactionMode: nextInteractionMode,
+          });
+        }
+      },
     });
   }
 

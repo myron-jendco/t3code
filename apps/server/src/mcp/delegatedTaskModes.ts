@@ -25,7 +25,7 @@ export function runtimeModeRank(mode: RuntimeMode): number {
   }
 }
 
-/** How much an interaction mode allows: plan, then default. */
+/** How much an interaction mode allows: plan, then coordinator / default. */
 export function interactionModeRank(mode: ProviderInteractionMode): number {
   return mode === "plan" ? 0 : 1;
 }
@@ -73,12 +73,16 @@ export function resolveRuntimeMode(
   );
 }
 
-/** The same, for interaction modes. */
+/**
+ * The same, for interaction modes. A coordinator parent delegates execution to worker subagents,
+ * so omitted or inherited child modes resolve to `default` instead of nested coordinators.
+ */
 export function resolveInteractionMode(
   parentMode: ProviderInteractionMode,
   requested: OrchestratorMcpInteractionMode | undefined,
 ): Effect.Effect<ProviderInteractionMode, OrchestratorMcpFailure> {
-  const resolved = requested === undefined || requested === "inherit" ? parentMode : requested;
+  const inherited = requested === undefined || requested === "inherit";
+  const resolved = inherited ? (parentMode === "coordinator" ? "default" : parentMode) : requested;
   return interactionModeRank(resolved) > interactionModeRank(parentMode)
     ? Effect.fail(
         new OrchestratorMcpFailure({

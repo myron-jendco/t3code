@@ -23,4 +23,27 @@ describe("buildCodexAdditionalContext", () => {
       );
     }
   });
+
+  it("includes model-router coordinator sections within Codex's per-entry cap", () => {
+    const context = buildCodexAdditionalContext(
+      { model: "gpt-6.2-sol", reasoningEffort: "medium" },
+      { browser: true, device: true, coordinatorMode: true },
+    );
+
+    NodeAssert.ok(context.t3_code_coordinator_01?.value.includes("Project coordinator"));
+    NodeAssert.ok(context.t3_code_coordinator_02?.value.includes("claude-opus-5-6"));
+    NodeAssert.ok(
+      context.t3_code_orchestration_01?.value.includes(
+        "Use `delegate_task` for subagents, including when the child uses your provider and model.",
+      ),
+    );
+    for (const [key, entry] of Object.entries(context)) {
+      const bytes = Buffer.byteLength(entry.value, "utf8");
+      const limit = CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES;
+      NodeAssert.ok(
+        bytes <= limit,
+        `${key}: ${bytes} UTF-8 bytes exceeds Codex's ${limit}-byte per-entry cap by ${bytes - limit} bytes`,
+      );
+    }
+  });
 });

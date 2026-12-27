@@ -69,7 +69,7 @@ import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import type {
@@ -577,6 +577,8 @@ export interface ChatComposerProps {
 
   runtimeMode: RuntimeMode;
   defaultRuntimeMode?: RuntimeMode;
+  interactionMode?: ProviderInteractionMode | undefined;
+  handleInteractionModeChange?: ((mode: ProviderInteractionMode) => void) | undefined;
 
   lockedProvider: ProviderDriverKind | null;
   providerStatuses: ServerProvider[];
@@ -790,6 +792,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingIsResponding: incomingPendingIsResponding,
     respondingRequestIds,
     runtimeMode,
+    interactionMode = "default",
+    handleInteractionModeChange,
     lockedProvider,
     providerStatuses,
     providerCatalogKnown,
@@ -3519,6 +3523,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         defaultRuntimeMode={props.defaultRuntimeMode}
         compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
         handleRuntimeModeChange={handleRuntimeModeChange}
+        interactionMode={interactionMode}
+        handleInteractionModeChange={handleInteractionModeChange}
         composerControlsCollapsed={composerControlsCollapsed}
         effortDisplay={settings.effortDisplay}
         permissionsShownInStrip={props.permissionsShownInStrip}
@@ -5434,7 +5440,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
                               ? gt`Enable a provider in Settings to send a message`
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                              : interactionMode === "coordinator"
+                                ? gt`Hand the coordinator a job to split, route, and run...`
+                                : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (

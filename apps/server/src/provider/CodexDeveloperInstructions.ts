@@ -7,6 +7,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { MODEL_ROUTER_COORDINATOR_SECTIONS } from "@t3tools/provider-core/server/modelRouterCoordinator";
 
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
@@ -16,6 +17,7 @@ export interface T3CodeToolAvailability {
   readonly device: boolean;
   readonly nativeSubagents?: boolean;
   readonly homeWidgets?: boolean;
+  readonly coordinatorMode?: boolean;
 }
 
 const normalizeAvailability = (
@@ -45,11 +47,20 @@ export function buildCodexAdditionalContext(
   toolsAvailable: boolean | T3CodeToolAvailability = true,
 ): Record<string, V2AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
+  const coordinatorMode = availability.coordinatorMode === true;
   const tools = toolInstructions(availability);
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
+    ...(coordinatorMode
+      ? Object.fromEntries(
+          MODEL_ROUTER_COORDINATOR_SECTIONS.map((section, index) => [
+            `t3_code_coordinator_${String(index + 1).padStart(2, "0")}`,
+            { kind: "application" as const, value: section },
+          ]),
+        )
+      : {}),
     ...Object.fromEntries(
-      t3CodeOrchestrationSections(availability.nativeSubagents, {
+      t3CodeOrchestrationSections(coordinatorMode ? false : availability.nativeSubagents, {
         themeRouting: true,
         widgetRouting: availability.homeWidgets === true,
       }).map((section, index) => [

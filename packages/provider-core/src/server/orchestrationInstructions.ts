@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import type { McpToolExposureMode } from "./mcpSession.ts";
+import { T3_CODE_COORDINATOR_MODE_INSTRUCTIONS } from "./modelRouterCoordinator.ts";
 import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
@@ -117,15 +118,20 @@ export interface T3AcpInstructionState {
 }
 
 export function t3AcpInstructions(state: T3AcpInstructionState): string {
+  const coordinatorMode = state.interactionMode === "coordinator";
   return [
     state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
-      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
+      : coordinatorMode
+        ? T3_CODE_COORDINATOR_MODE_INSTRUCTIONS
+        : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(state.hasT3Mcp
       ? [
           ...(state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          ...(coordinatorMode
+            ? [t3CodeOrchestrationSections(false).join("\n\n")]
+            : [T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim()]),
           ...(state.toolExposure === "deferred-proxy"
             ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),
@@ -241,8 +247,14 @@ export function stripT3PromptInstructions(text: string): string {
   return text.slice(...t3UserTextRange(text));
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS +
+const orchestrationInstructions = (
+  hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
+  coordinatorMode = false,
+) =>
+  (coordinatorMode
+    ? `${T3_CODE_COORDINATOR_MODE_INSTRUCTIONS}\n\n${t3CodeOrchestrationSections(false).join("\n\n")}\n`
+    : T3_CODE_ORCHESTRATION_INSTRUCTIONS) +
   (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
   (hasDeviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
 
@@ -259,14 +271,20 @@ export function t3OrchestrationPrompt(input: {
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
   readonly browserInstructionsDelivered: boolean;
+  readonly coordinatorMode?: boolean;
+  readonly coordinatorInstructionsDelivered?: boolean;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
 }): string {
   if (!input.hasT3Mcp) return input.prompt;
+  const coordinatorMode = input.coordinatorMode === true;
   const instructions = [
     ...(input.orchestrationDelivered
       ? [
+          coordinatorMode && input.coordinatorInstructionsDelivered !== true
+            ? T3_CODE_COORDINATOR_MODE_INSTRUCTIONS
+            : undefined,
           input.hasBrowserTools && !input.browserInstructionsDelivered
             ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS
             : undefined,
@@ -274,7 +292,7 @@ export function t3OrchestrationPrompt(input: {
             ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
         ]
-      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
+      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools, coordinatorMode)]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -286,6 +304,9 @@ export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
+  coordinatorMode = false,
 ): string | undefined {
-  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
+  return hasT3Mcp
+    ? orchestrationInstructions(hasDeviceTools, hasBrowserTools, coordinatorMode)
+    : undefined;
 }

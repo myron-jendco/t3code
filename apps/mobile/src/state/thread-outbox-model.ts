@@ -134,11 +134,14 @@ export interface ThreadSettingsSnapshot {
   readonly interactionMode: ProviderInteractionModeType;
 }
 
-// Providers without a Build/Plan toggle always run in build mode.
+// Providers without a Build/Plan toggle run in build mode, while preserving Coordinator threads.
 function resolveProviderInteractionMode(
   provider: Pick<ServerProvider, "showInteractionModeToggle"> | undefined,
   interactionMode: ProviderInteractionModeType,
 ): ProviderInteractionModeType {
+  if (interactionMode === "coordinator") {
+    return interactionMode;
+  }
   return provider?.showInteractionModeToggle === false
     ? DEFAULT_PROVIDER_INTERACTION_MODE
     : interactionMode;

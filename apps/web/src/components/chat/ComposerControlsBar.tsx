@@ -6,6 +6,7 @@ import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
+import { ComposerCoordinatorToggle } from "./CoordinatorModeToggle";
 import {
   ComposerFooterModeControls,
   ComposerModelPicker,
@@ -14,7 +15,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { cn } from "~/lib/utils";
@@ -58,6 +59,8 @@ export function ComposerControlsBar(props: {
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
+  interactionMode?: ProviderInteractionMode | undefined;
+  handleInteractionModeChange?: ((mode: ProviderInteractionMode) => void) | undefined;
   composerControlsCollapsed: boolean;
   composerControlsHidden: boolean;
   restingHiddenBlockCount: number;
@@ -103,6 +106,8 @@ export function ComposerControlsBar(props: {
     defaultRuntimeMode,
     compatibleRuntimeModeOptions,
     handleRuntimeModeChange,
+    interactionMode = "default",
+    handleInteractionModeChange,
     composerControlsCollapsed,
     composerControlsHidden,
     restingHiddenBlockCount: measuredHiddenBlockCount,
@@ -182,6 +187,12 @@ export function ComposerControlsBar(props: {
         },
       ]
     : [];
+  const isCoordinatorMode = interactionMode === "coordinator";
+  const orchestratorModelDetail = isCoordinatorMode
+    ? effort.detail
+      ? gt`Orchestrator · ${{ detail: effort.detail }}`
+      : gt`Orchestrator model`
+    : effort.detail;
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
     <ComposerModelPicker
@@ -192,8 +203,8 @@ export function ComposerControlsBar(props: {
       // The trigger grows away from this edge when its model or effort label changes.
       popupAlign={composerControlsCollapsed ? "start" : "end"}
       disabled={providerCatalogPending || isSendBusy}
-      multipleModelsEnabled={multipleModelsEnabled}
-      multipleModelSelections={multipleModelSelections}
+      multipleModelsEnabled={multipleModelsEnabled && !isCoordinatorMode}
+      multipleModelSelections={isCoordinatorMode ? null : multipleModelSelections}
       onMultipleModelSelectionsChange={onMultipleModelSelectionsChange}
       selectedModelSelection={selectedModelSelection}
       onProviderModelSelect={onProviderModelSelect}
@@ -219,7 +230,7 @@ export function ComposerControlsBar(props: {
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
       )}
       triggerSuffix={effort.suffix}
-      triggerDetail={effort.detail}
+      triggerDetail={orchestratorModelDetail}
       triggerShortcuts={
         pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
       }
@@ -265,6 +276,16 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
+      {handleInteractionModeChange ? (
+        <ComposerCoordinatorToggle
+          active={isCoordinatorMode}
+          size={controlSize}
+          disabled={isSendBusy}
+          onToggle={() =>
+            handleInteractionModeChange(isCoordinatorMode ? "default" : "coordinator")
+          }
+        />
+      ) : null}
       {composerModelPicker}
 
       <>

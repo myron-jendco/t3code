@@ -15,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, LayersIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -59,6 +59,7 @@ interface ChatHeaderProps {
   activeThreadId: ThreadId;
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
+  isCoordinatorMode?: boolean | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   /** Where the thread came from: its parent, the thread it was forked from or that launched it. */
@@ -91,6 +92,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadId,
   activeThreadTitle,
   activeThreadLinkOrigin,
+  isCoordinatorMode = false,
   isServerThread,
   activeProject,
   originTitle,
@@ -466,6 +468,20 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
+          {renamingTitle === null && isCoordinatorMode ? (
+            <SharedTooltipTrigger
+              render={<Badge variant="secondary" size="sm" />}
+              label={
+                <T>
+                  Project coordinator (Beta): this orchestrator routes all work via Model Router
+                  subagents.
+                </T>
+              }
+            >
+              <LayersIcon aria-hidden className="size-2.5" />
+              <T>Coordinator</T>
+            </SharedTooltipTrigger>
+          ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" />}

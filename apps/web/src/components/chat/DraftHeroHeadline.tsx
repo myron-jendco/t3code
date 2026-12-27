@@ -5,10 +5,12 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import { resolveEnvironmentMachineKind, type ServerProvider } from "@t3tools/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { resolveCoordinatorWorkerPool } from "@t3tools/client-runtime/state/coordinator-overview";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
@@ -56,6 +58,9 @@ import {
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
+import { Badge } from "../ui/badge";
+import { cn } from "~/lib/utils";
+import { DraftHeroModeSwitch } from "./CoordinatorModeToggle";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
@@ -73,14 +78,21 @@ interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectTitle: string | null;
+  readonly interactionMode?: ProviderInteractionMode | undefined;
+  readonly onInteractionModeChange?: ((mode: ProviderInteractionMode) => void) | undefined;
+  readonly providers?: ReadonlyArray<ServerProvider> | undefined;
 }
 
 export function DraftHeroHeadline({
   draftId,
   activeProjectRef,
   activeProjectTitle,
+  interactionMode = "default",
+  onInteractionModeChange,
+  providers,
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
+  const m = useMessages();
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const { environments } = useEnvironments();
@@ -247,9 +259,63 @@ export function DraftHeroHeadline({
     );
   }
 
+  const isCoordinatorMode = interactionMode === "coordinator";
+  const workerPool = isCoordinatorMode ? resolveCoordinatorWorkerPool(providers) : [];
+
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
-      {hasResolvedProject && !isScratchDraft ? (
+      {onInteractionModeChange ? (
+        <div className="mb-3">
+          <DraftHeroModeSwitch
+            interactionMode={interactionMode}
+            onChange={onInteractionModeChange}
+          />
+        </div>
+      ) : null}
+      {isCoordinatorMode ? (
+        <div className="flex w-full max-w-xl flex-col items-center gap-2 text-center">
+          <h1 className="flex flex-wrap items-center justify-center gap-2 font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
+            <span>
+              <T>Project coordinator</T>
+            </span>
+            <Badge variant="secondary" size="default">
+              <T>Beta</T>
+            </Badge>
+            {hasResolvedProject && !isScratchDraft ? (
+              <span className="inline-flex min-w-0 max-w-full items-baseline gap-1.5 text-muted-foreground">
+                <span aria-hidden className="text-muted-foreground/50">
+                  ·
+                </span>
+                <span className="min-w-0 text-foreground">{projectSelector}</span>
+              </span>
+            ) : null}
+          </h1>
+          <p className="max-w-lg text-muted-foreground text-sm leading-relaxed">
+            <T>
+              Hand your orchestrator bigger jobs. It routes each piece to the right model and
+              effort, runs threads side by side, and keeps going in the background.
+            </T>
+          </p>
+          {workerPool.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              {workerPool.map((item) => (
+                <span key={item.driver} className="inline-flex items-center gap-1.5">
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      item.ready ? "bg-success" : "bg-muted-foreground/35",
+                    )}
+                  />
+                  <span className={item.ready ? "text-foreground/80" : "text-muted-foreground/70"}>
+                    {m(item.label)}
+                  </span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : hasResolvedProject && !isScratchDraft ? (
         <DraftHeroProjectHeading projectName={resolvedProjectTitle ?? gt`Choose a project`}>
           {projectSelector}
         </DraftHeroProjectHeading>
@@ -266,7 +332,8 @@ export function DraftHeroHeadline({
           )}
         </h1>
       )}
-      {scratchWorkspaceRoot === null ? null : (
+      {scratchWorkspaceRoot === null ||
+      (isCoordinatorMode && !isScratchDraft && hasResolvedProject) ? null : (
         <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
           {isScratchDraft ? projectSelector : orStartWithoutProject}
         </p>

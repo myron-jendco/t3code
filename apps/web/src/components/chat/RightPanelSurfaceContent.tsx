@@ -13,6 +13,7 @@ import type {
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
+import { ProjectCoordinatorOverviewPanel } from "./ProjectCoordinatorOverviewPanel";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -104,6 +105,10 @@ interface RightPanelSurfaceContentProps {
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
+  readonly coordinatorMode?: boolean | undefined;
+  readonly onOpenDiff?: (() => void) | undefined;
+  readonly onOpenFiles?: (() => void) | undefined;
+  readonly onOpenTerminal?: (() => void) | undefined;
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?:
     | ((surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>) => void)
@@ -408,7 +413,17 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
         </Suspense>
       );
     case "subagents":
-      return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+      return props.coordinatorMode ? (
+        <ProjectCoordinatorOverviewPanel
+          key={scopedThreadKey(threadRef)}
+          threadRef={threadRef}
+          onOpenDiff={props.onOpenDiff}
+          onOpenFiles={props.onOpenFiles}
+          onOpenTerminal={props.onOpenTerminal}
+        />
+      ) : (
+        <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

@@ -14,12 +14,29 @@ const base = {
   workspace: "/repo",
 };
 
-it("reuses compatible sessions and treats interaction mode as turn-scoped", () => {
+it("reuses compatible sessions and treats plan mode as turn-scoped", () => {
   assert.deepEqual(
     decideProviderSessionTransition({
       current: base,
       target: { ...base, interactionMode: "plan", available: true },
     }),
     { type: "reuse" },
+  );
+});
+
+it("restarts and resumes when entering or leaving coordinator mode", () => {
+  assert.deepEqual(
+    decideProviderSessionTransition({
+      current: base,
+      target: { ...base, interactionMode: "coordinator", available: true },
+    }),
+    { type: "restart_and_resume" },
+  );
+  assert.deepEqual(
+    decideProviderSessionTransition({
+      current: { ...base, interactionMode: "coordinator" },
+      target: { ...base, interactionMode: "default", available: true },
+    }),
+    { type: "restart_and_resume" },
   );
 });

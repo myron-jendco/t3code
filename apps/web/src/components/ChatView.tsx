@@ -46,6 +46,7 @@ import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
 import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
+import { CoordinatorHeaderStrip } from "./chat/CoordinatorHeaderStrip";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
@@ -882,6 +883,9 @@ export default function ChatView(props: ChatViewProps) {
   const composerRuntimeMode = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.runtimeMode ?? null,
   );
+  const composerInteractionMode = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.interactionMode ?? null,
+  );
   const composerActiveProvider = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.activeProvider ?? null,
   );
@@ -1223,6 +1227,11 @@ export default function ChatView(props: ChatViewProps) {
     composerRuntimeMode ??
     (isServerThread ? activeThread?.runtimeMode : undefined) ??
     defaultRuntimeMode;
+  const interactionMode: ProviderInteractionMode =
+    composerInteractionMode ??
+    (isServerThread ? activeThread?.interactionMode : localDraftThread?.interactionMode) ??
+    DEFAULT_INTERACTION_MODE;
+  const isCoordinatorMode = interactionMode === "coordinator";
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
@@ -2297,7 +2306,7 @@ export default function ChatView(props: ChatViewProps) {
         threadId: activeThreadId,
         message: { messageId: newMessageId(), role: "user", text, attachments: [] },
         runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
+        interactionMode,
         dispatchMode: "queue",
       },
     });
@@ -2421,7 +2430,8 @@ export default function ChatView(props: ChatViewProps) {
   const subagentsSurfaceAvailable =
     isServerThread &&
     activeThreadId !== null &&
-    (pendingSubagentTasks.length > 0 ||
+    (isCoordinatorMode ||
+      pendingSubagentTasks.length > 0 ||
       (activeThreadShell?.runningSubagentCount ?? 0) > 0 ||
       hasAnyThreadSubagents({
         currentThreadId: activeThreadId,
@@ -2452,7 +2462,7 @@ export default function ChatView(props: ChatViewProps) {
       : hasActiveSubagents
         ? ("running" as const)
         : null;
-  const proactiveSubagents =
+  const baseProactiveSubagents =
     isServerThread && !embedded
       ? deriveProactiveSubagentsKey({
           subagents: projectedSubagents,
@@ -2460,6 +2470,13 @@ export default function ChatView(props: ChatViewProps) {
           reopenedRemoteTaskIds: reopenedRemoteTasks,
         })
       : { key: null, activeKey: null };
+  const proactiveSubagents =
+    isServerThread && !embedded && isCoordinatorMode
+      ? {
+          key: baseProactiveSubagents.key ?? `coordinator:${activeThreadId}`,
+          activeKey: baseProactiveSubagents.activeKey,
+        }
+      : baseProactiveSubagents;
   // The thread's own change request, placed against the project it belongs to. Without a
   // project there is nothing to resolve it against, so the caller falls back to the browser.
   const activeProjectRepository = sourceControlClients.repositorySelector(
@@ -2982,6 +2999,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectCwd,
     serverConfig,
     runtimeMode,
+    interactionMode,
     isWorking,
     // A waiting run is checkpoint drain; Stop there reaches its background work.
     runIsLive: (isWorking && activeRuntime?.status !== "waiting") || phase === "connecting",
@@ -3613,9 +3631,30 @@ export default function ChatView(props: ChatViewProps) {
     void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
   };
 
+  const handleServerInteractionModeChange = (mode: ProviderInteractionMode) => {
+    if (mode === "coordinator") {
+      setMultipleModelSelectionsStable(null);
+      if (activeThreadRef && !embedded) {
+        useRightPanelStore.getState().open(activeThreadRef, "subagents");
+      }
+    }
+    if (!isServerThread || !activeThreadId) return;
+    void setThreadInteractionMode({
+      environmentId,
+      input: {
+        threadId: activeThreadId,
+        interactionMode: mode,
+        createdAt: new Date().toISOString(),
+      },
+    });
+  };
+  const handleServerInteractionModeChangeStable = useStableCallback(
+    handleServerInteractionModeChange,
+  );
   const {
     getModelDisabledReason,
     handleRuntimeModeChangeStable,
+    handleInteractionModeChangeStable,
     onEnvModeChangeStable,
     onProviderModelSelectStable,
     onStartFromOriginChange,
@@ -3633,11 +3672,28 @@ export default function ChatView(props: ChatViewProps) {
     supportsProviderSwitchingViaHandoff,
     multipleModelSelections,
     runtimeMode,
+    interactionMode,
+    onServerInteractionModeChange: handleServerInteractionModeChangeStable,
     isLocalDraftThread,
     canOverrideServerThreadEnvMode,
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
+  });
+  const handleInteractionModeSelectStable = useStableCallback((mode: ProviderInteractionMode) => {
+    if (mode === "coordinator") {
+      setMultipleModelSelectionsStable(null);
+    }
+    handleInteractionModeChangeStable(mode);
+  });
+  const toggleCoordinatorOverviewStable = useStableCallback(() => {
+    if (!activeThreadRef) return;
+    const panels = useRightPanelStore.getState();
+    if (rightPanelOpen && activeRightPanelSurface?.kind === "subagents") {
+      panels.close(activeThreadRef);
+    } else {
+      panels.open(activeThreadRef, "subagents");
+    }
   });
   const { onResume, isResuming } = useComposerResume({
     environmentId,
@@ -3652,6 +3708,7 @@ export default function ChatView(props: ChatViewProps) {
     threadDetailLoading,
     activeEnvironmentUnavailable,
     runtimeMode,
+    interactionMode,
     localCheckoutBranchMismatch,
     composerRef,
     persistThreadSettingsForNextTurn,
@@ -3679,6 +3736,7 @@ export default function ChatView(props: ChatViewProps) {
     knownIsGitRepo,
     phase,
     runtimeMode,
+    interactionMode,
     sendEnvMode,
     worktreeRepositories,
     startFromOrigin,
@@ -4094,6 +4152,12 @@ export default function ChatView(props: ChatViewProps) {
       onSendAnnotation={sendPreviewAnnotationStable}
       onCloseSurface={closeRightPanelSurface}
       sideChatParentPanel={sideChatParentPanel}
+      coordinatorMode={isCoordinatorMode}
+      onOpenDiff={diffAvailable ? addDiffSurfaceStable : undefined}
+      onOpenFiles={activeProject !== null ? addFilesSurfaceStable : undefined}
+      onOpenTerminal={
+        activeProject !== null && canOperateTerminal ? addTerminalSurfaceStable : undefined
+      }
       onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
       onOpenInMainView={openSurfaceInMainView}
       terminal={{
@@ -4248,6 +4312,7 @@ export default function ChatView(props: ChatViewProps) {
                   ? null
                   : (originEnvironmentLabel ?? activeThreadShell.linkOrigin.label)
               }
+              isCoordinatorMode={isCoordinatorMode}
               activeProject={activeProject ?? null}
               originTitle={originLink?.title ?? null}
               originDescription={originLink?.description ?? null}
@@ -4264,6 +4329,14 @@ export default function ChatView(props: ChatViewProps) {
             />
           </header>
         )}
+        {!embedded && isServerThread && isCoordinatorMode && activeThreadRef ? (
+          <CoordinatorHeaderStrip
+            threadRef={activeThreadRef}
+            orchestratorModelLabel={providerSubagentModelLabel || null}
+            overviewOpen={rightPanelOpen && activeRightPanelSurface?.kind === "subagents"}
+            onToggleOverview={toggleCoordinatorOverviewStable}
+          />
+        ) : null}
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
@@ -4484,6 +4557,9 @@ export default function ChatView(props: ChatViewProps) {
                           draftId={draftId}
                           activeProjectRef={activeProjectRef}
                           activeProjectTitle={activeProject?.title ?? null}
+                          interactionMode={interactionMode}
+                          onInteractionModeChange={handleInteractionModeSelectStable}
+                          providers={providerStatuses as ServerProvider[]}
                         />
                       </div>
                     </div>
@@ -4630,6 +4706,8 @@ export default function ChatView(props: ChatViewProps) {
                                 respondingRequestIds={respondingRequestIds}
                                 runtimeMode={runtimeMode}
                                 defaultRuntimeMode={defaultRuntimeMode}
+                                interactionMode={interactionMode}
+                                handleInteractionModeChange={handleInteractionModeSelectStable}
                                 lockedProvider={modelPickerLockedProvider}
                                 providerStatuses={providerStatuses as ServerProvider[]}
                                 providerCatalogKnown={serverConfig !== null}
@@ -5007,6 +5085,7 @@ export default function ChatView(props: ChatViewProps) {
           deviceAvailable={activeThreadRef !== null}
           subagentsAvailable={subagentsSurfaceAvailable}
           subagentsStatus={subagentsTabStatus}
+          coordinatorMode={isCoordinatorMode}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
         >

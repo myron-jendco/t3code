@@ -49,6 +49,8 @@ export function decideProviderSessionTransition(input: {
 
   const instanceChanged = current.modelSelection.instanceId !== target.modelSelection.instanceId;
   const runtimeChanged = current.runtimeMode !== target.runtimeMode;
+  const coordinatorChanged =
+    (current.interactionMode === "coordinator") !== (target.interactionMode === "coordinator");
   const workspaceChanged = current.workspace !== target.workspace;
   const selectionChanged = !modelSelectionsEqual(current.modelSelection, target.modelSelection);
   if (selectionChanged && !instanceChanged) {
@@ -67,7 +69,7 @@ export function decideProviderSessionTransition(input: {
         break;
     }
   }
-  if (instanceChanged || runtimeChanged || workspaceChanged) {
+  if (instanceChanged || runtimeChanged || coordinatorChanged || workspaceChanged) {
     return { type: "restart_and_resume" };
   }
 

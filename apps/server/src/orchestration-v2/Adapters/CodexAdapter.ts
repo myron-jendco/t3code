@@ -1074,6 +1074,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
               device: input.deviceToolsAvailable ?? false,
               nativeSubagents: input.subscriptionSharing !== true,
               homeWidgets: input.homeWidgetsAvailable === true,
+              coordinatorMode: input.runtimePolicy.interactionMode === "coordinator",
             },
           )
         : undefined;
@@ -1108,7 +1109,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
       ...(cyberAccessProgram === undefined ? {} : { cyberAccessProgram }),
       // Codex supplies its own mode instructions; send both modes to clear Plan on exit.
       collaborationMode: {
-        mode: input.runtimePolicy.interactionMode,
+        mode: input.runtimePolicy.interactionMode === "plan" ? "plan" : "default",
         settings: {
           model: input.modelSelection.model,
           ...(effort === undefined ? {} : { reasoning_effort: effort }),

@@ -217,4 +217,27 @@ describe("T3 device instructions", () => {
     const prose = "Why does <t3_code_instructions> show up in chat?";
     assert.equal(stripT3PromptInstructions(prose), prose);
   });
+
+  it("injects Model Router coordinator instructions and disables native subagents in coordinator mode", () => {
+    const acp = t3AcpPromptWithInstructions({
+      prompt: "Migrate our checkout service.",
+      state: {
+        interactionMode: "coordinator",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.include(acp, "## T3 Code interaction mode: Project coordinator");
+    assert.include(acp, "### Model router policy (Claude, OpenAI, Gemini)");
+    assert.include(acp, "Use `delegate_task` for subagents, including when the child uses");
+    assert.equal(stripT3PromptInstructions(acp), "Migrate our checkout service.");
+
+    const systemPrompt = t3OrchestrationSystemPrompt(true, false, false, true);
+    assert.isDefined(systemPrompt);
+    assert.include(systemPrompt!, "## T3 Code interaction mode: Project coordinator");
+    assert.include(systemPrompt!, "claude-sonnet-5-6");
+    assert.include(systemPrompt!, "gpt-6.3-astra");
+    assert.include(systemPrompt!, "gemini-helium");
+  });
 });

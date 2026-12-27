@@ -52,6 +52,7 @@ import {
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  LayersIcon,
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
@@ -1638,6 +1639,26 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       other: part`${n} subagents running`,
     },
   )}`;
+  const coordinatorIndicator =
+    thread.interactionMode === "coordinator" ? (
+      <SharedTooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={gt`Project coordinator`}
+            className="inline-flex shrink-0 items-center text-muted-foreground/80"
+          />
+        }
+        side="top"
+        label={
+          <>
+            <T>Project coordinator</T>
+          </>
+        }
+      >
+        <LayersIcon aria-hidden className="size-3 shrink-0" />
+      </SharedTooltipTrigger>
+    ) : null;
   const subagentsBadge =
     runningSubagents > 0 ? (
       <SharedTooltipTrigger
@@ -1743,6 +1764,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "title":
         return (
           <>
+            {coordinatorIndicator}
             {title}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
@@ -2562,6 +2584,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
         ) : null}
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2.5">
+            {thread.interactionMode === "coordinator" ? (
+              <LayersIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground/80" />
+            ) : null}
             <span
               ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
               className={cn(
