@@ -682,7 +682,7 @@ function surfaceTitle(
     case "pull-requests":
       return resolve(msg("Linked items"));
     case "subagents":
-      return coordinatorMode ? resolve(msg("Overview")) : resolve(msg("Subagents"));
+      return coordinatorMode ? resolve(msg("Threads")) : resolve(msg("Subagents"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;

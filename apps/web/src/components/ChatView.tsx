@@ -46,6 +46,7 @@ import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
 import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
+import { CoordinatorDecisionCards } from "./chat/CoordinatorDecisionCards";
 import { CoordinatorHeaderStrip } from "./chat/CoordinatorHeaderStrip";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
@@ -4335,6 +4336,7 @@ export default function ChatView(props: ChatViewProps) {
             orchestratorModelLabel={providerSubagentModelLabel || null}
             overviewOpen={rightPanelOpen && activeRightPanelSurface?.kind === "subagents"}
             onToggleOverview={toggleCoordinatorOverviewStable}
+            onOpenThread={onOpenRelatedThreadStable}
           />
         ) : null}
 
@@ -4573,10 +4575,17 @@ export default function ChatView(props: ChatViewProps) {
                         "in-data-[mobile-composer-route-transition=true]:[view-transition-name:t3-mobile-composer]",
                     )}
                   >
-                    <ChildThreadApprovals
-                      threadRef={activeThreadRef}
-                      onOpenThread={onOpenRelatedThreadStable}
-                    />
+                    {isCoordinatorMode ? (
+                      <CoordinatorDecisionCards
+                        threadRef={activeThreadRef}
+                        onOpenThread={onOpenRelatedThreadStable}
+                      />
+                    ) : (
+                      <ChildThreadApprovals
+                        threadRef={activeThreadRef}
+                        onOpenThread={onOpenRelatedThreadStable}
+                      />
+                    )}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

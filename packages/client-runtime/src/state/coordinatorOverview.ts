@@ -223,20 +223,38 @@ export interface CoordinatorPullRequestEntry {
 export interface CoordinatorOverviewRow {
   readonly row: ThreadSubagentOverviewRow;
   readonly bucket: CoordinatorThreadBucket;
+  readonly pinned: boolean;
   readonly effortLabel: string | null;
+  readonly pullRequests: ReadonlyArray<ThreadPullRequestLink>;
   readonly primaryPullRequest: ThreadPullRequestLink | null;
+  readonly mergedPullRequestCount: number;
+  readonly openPullRequestCount: number;
   readonly attentionKind: "approval" | "user_input" | null;
 }
 
 export interface CoordinatorOverviewSummary {
   readonly rows: ReadonlyArray<CoordinatorOverviewRow>;
+  readonly pinnedRows: ReadonlyArray<CoordinatorOverviewRow>;
   readonly byBucket: Readonly<
+    Record<CoordinatorThreadBucket, ReadonlyArray<CoordinatorOverviewRow>>
+  >;
+  readonly unpinnedByBucket: Readonly<
     Record<CoordinatorThreadBucket, ReadonlyArray<CoordinatorOverviewRow>>
   >;
   readonly counts: Readonly<Record<CoordinatorThreadBucket, number>>;
   readonly totalCount: number;
   readonly pullRequests: ReadonlyArray<CoordinatorPullRequestEntry>;
   readonly attentionCount: number;
+}
+
+export type CoordinatorThreadsFilter = "all" | "needs_you" | "active" | "pull_requests";
+
+export interface CoordinatorInboxDigest {
+  readonly needsYou: ReadonlyArray<CoordinatorOverviewRow>;
+  readonly stillWorking: ReadonlyArray<CoordinatorOverviewRow>;
+  readonly done: ReadonlyArray<CoordinatorOverviewRow>;
+  readonly totalCount: number;
+  readonly allClear: boolean;
 }
 
 function visiblePullRequestsOf(
@@ -271,7 +289,13 @@ export function classifyCoordinatorWorkerBucket(input: {
 } {
   const { row, parentThread } = input;
   const { childShell, status, active, rawSubagent } = row;
-  const attentionKind = childShell === null ? null : subagentRequest(childShell);
+  const rawAttentionKind = childShell === null ? null : subagentRequest(childShell);
+  const hasPendingCoordinatorQuestion =
+    childShell !== null &&
+    childShell.archivedAt === null &&
+    childShell.settledOverride !== "settled" &&
+    childShell.pendingRuntimeRequest?.kind === "user_input";
+  const attentionKind = rawAttentionKind ?? (hasPendingCoordinatorQuestion ? "user_input" : null);
   const prs = visiblePullRequestsOf(childShell);
   const landingPr = prs.find(isPullRequestLanding) ?? null;
   const openPr = landingPr ?? prs.find(isPullRequestOpen) ?? null;
@@ -330,6 +354,15 @@ export function deriveCoordinatorOverview(input: {
     idle: [],
     resolved: [],
   };
+  const unpinnedByBucketMutable: Record<CoordinatorThreadBucket, CoordinatorOverviewRow[]> = {
+    waiting_on_you: [],
+    working: [],
+    ready_for_review: [],
+    landing: [],
+    idle: [],
+    resolved: [],
+  };
+  const pinnedRows: CoordinatorOverviewRow[] = [];
   const overviewRows: CoordinatorOverviewRow[] = [];
   const prByKey = new Map<string, CoordinatorPullRequestEntry>();
 
@@ -363,23 +396,35 @@ export function deriveCoordinatorOverview(input: {
       parentThread: input.parentThread,
     });
     const selection = row.subagent?.modelSelection ?? row.childShell?.modelSelection;
+    const workerPullRequests = visiblePullRequestsOf(row.childShell);
+    const mergedPullRequestCount = workerPullRequests.filter(
+      (link) => link.snapshot?.state === "merged",
+    ).length;
+    const openPullRequestCount = workerPullRequests.filter(
+      (link) => link.snapshot?.state === "open",
+    ).length;
+    const pinned = row.childShell?.pinnedAt != null;
     const overviewRow: CoordinatorOverviewRow = {
       row,
       bucket: classification.bucket,
+      pinned,
       effortLabel: extractModelSelectionEffort(selection),
+      pullRequests: workerPullRequests,
       primaryPullRequest: classification.primaryPullRequest,
+      mergedPullRequestCount,
+      openPullRequestCount,
       attentionKind: classification.attentionKind,
     };
     overviewRows.push(overviewRow);
     byBucketMutable[classification.bucket].push(overviewRow);
+    if (pinned) {
+      pinnedRows.push(overviewRow);
+    } else {
+      unpinnedByBucketMutable[classification.bucket].push(overviewRow);
+    }
 
     if (row.childShell !== null) {
-      registerPullRequests(
-        visiblePullRequestsOf(row.childShell),
-        row.childShell.id,
-        row.childShell.title,
-        false,
-      );
+      registerPullRequests(workerPullRequests, row.childShell.id, row.childShell.title, false);
     }
   }
 
@@ -394,10 +439,62 @@ export function deriveCoordinatorOverview(input: {
 
   return {
     rows: overviewRows,
+    pinnedRows,
     byBucket: byBucketMutable,
+    unpinnedByBucket: unpinnedByBucketMutable,
     counts,
     totalCount: overviewRows.length,
     pullRequests: [...prByKey.values()],
     attentionCount: counts.waiting_on_you + counts.ready_for_review,
+  };
+}
+
+/** Filters coordinator worker rows by search query and quick filter tab. */
+export function filterCoordinatorOverviewRows(
+  rows: ReadonlyArray<CoordinatorOverviewRow>,
+  query: string,
+  filter: CoordinatorThreadsFilter = "all",
+): ReadonlyArray<CoordinatorOverviewRow> {
+  const normalized = query.trim().toLowerCase();
+  return rows.filter((entry) => {
+    if (filter === "needs_you" && entry.bucket !== "waiting_on_you") return false;
+    if (filter === "active" && entry.bucket !== "working" && entry.bucket !== "waiting_on_you") {
+      return false;
+    }
+    if (filter === "pull_requests" && entry.pullRequests.length === 0) return false;
+    if (normalized.length === 0) return true;
+    const { row } = entry;
+    const haystacks = [
+      row.childShell?.title,
+      row.subagent?.title,
+      row.subagent?.prompt,
+      row.subagent?.result,
+      row.childShell?.branch,
+      row.subagent?.model,
+      row.childShell?.modelSelection?.model,
+      entry.effortLabel,
+      ...entry.pullRequests.flatMap((pr) => [`#${pr.number}`, pr.snapshot?.title]),
+    ];
+    return haystacks.some((value) => value?.toLowerCase().includes(normalized) === true);
+  });
+}
+
+/** Groups delegated workers into Claude Projects' inbox digest: Needs you, Still working, Done. */
+export function deriveCoordinatorInboxDigest(
+  overview: Pick<CoordinatorOverviewSummary, "byBucket" | "totalCount">,
+): CoordinatorInboxDigest {
+  const needsYou = overview.byBucket.waiting_on_you;
+  const stillWorking = [...overview.byBucket.working, ...overview.byBucket.idle];
+  const done = [
+    ...overview.byBucket.ready_for_review,
+    ...overview.byBucket.landing,
+    ...overview.byBucket.resolved,
+  ];
+  return {
+    needsYou,
+    stillWorking,
+    done,
+    totalCount: overview.totalCount,
+    allClear: needsYou.length === 0 && stillWorking.length === 0 && overview.totalCount > 0,
   };
 }

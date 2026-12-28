@@ -223,6 +223,12 @@ function sideChatRequest(thread: OrchestrationV2ThreadShell): PendingSubagentReq
 const asksParent = (thread: OrchestrationV2ThreadShell) =>
   subagentRequest(thread) !== null || sideChatRequest(thread) !== null;
 
+const hasPendingChildUserInput = (thread: OrchestrationV2ThreadShell) =>
+  thread.archivedAt === null &&
+  thread.settledOverride !== "settled" &&
+  !isProviderNativeSubagentThread(thread) &&
+  (thread.pendingRuntimeRequest?.kind === "user_input" || waitsOnUser(thread));
+
 /**
  * The threads to flag for a subagent's live approval, up its
  * subagent chain and through a side chat to its parent. `delegated` are tasks this
@@ -996,6 +1002,13 @@ export function createEnvironmentThreadShellAtoms(input: {
     return false;
   }).pipe(Atom.withLabel("environment-has-child-thread-inputs"));
 
+  const hasChildThreadPendingUserInputsAtom = Atom.make((get) => {
+    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+      if (get(environmentThreadsAtom(environmentId)).some(hasPendingChildUserInput)) return true;
+    }
+    return false;
+  }).pipe(Atom.withLabel("environment-has-child-thread-pending-user-inputs"));
+
   const childrenByParentKeyAtom = Atom.make((get) => {
     const children = new Map<
       string,
@@ -1068,7 +1081,8 @@ export function createEnvironmentThreadShellAtoms(input: {
             thread.environmentId === next[index]?.environmentId &&
             thread.id === next[index]?.id &&
             thread.title === next[index]?.title &&
-            thread.hasPendingApprovals === next[index]?.hasPendingApprovals,
+            thread.hasPendingApprovals === next[index]?.hasPendingApprovals &&
+            thread.hasPendingUserInput === next[index]?.hasPendingUserInput,
         )
       ) {
         return previous;
@@ -1076,6 +1090,56 @@ export function createEnvironmentThreadShellAtoms(input: {
       previous = next;
       return next;
     }).pipe(Atom.withLabel(`environment-child-thread-inputs:${key}`));
+  });
+
+  // Coordinator Decision Cards also surface unresolved message-mode questions
+  // (such as Codex request_user_input or post-restart recovered questions)
+  // even after the child's turn has finished, until answered or settled.
+  const childThreadPendingUserInputsAtomFamily = Atom.family((key: string) => {
+    let previous: ReadonlyArray<EnvironmentThreadShell> = [];
+    return Atom.make((get) => {
+      if (!get(hasChildThreadPendingUserInputsAtom)) {
+        if (previous.length !== 0) previous = [];
+        return previous;
+      }
+      const children = get(childrenByParentKeyAtom);
+      const seen = new Set<string>([key]);
+      const pending = [key];
+      const next: EnvironmentThreadShell[] = [];
+      for (const parent of pending) {
+        for (const { environmentId, thread } of children.get(parent) ?? []) {
+          const childKey = threadKey({ environmentId, threadId: thread.id });
+          if (seen.has(childKey)) continue;
+          seen.add(childKey);
+          pending.push(childKey);
+          if (hasPendingChildUserInput(thread)) {
+            next.push(
+              scopedThread(
+                environmentId,
+                thread,
+                get(pendingSubagentRequestsAtom(environmentId)),
+                get(input.connectionPhaseAtom(environmentId)),
+              ),
+            );
+          }
+        }
+      }
+      if (
+        previous.length === next.length &&
+        previous.every(
+          (thread, index) =>
+            thread.environmentId === next[index]?.environmentId &&
+            thread.id === next[index]?.id &&
+            thread.title === next[index]?.title &&
+            thread.modelSelection === next[index]?.modelSelection &&
+            thread.hasPendingUserInput === next[index]?.hasPendingUserInput,
+        )
+      ) {
+        return previous;
+      }
+      previous = next;
+      return next;
+    }).pipe(Atom.withLabel(`environment-child-thread-pending-user-inputs:${key}`));
   });
 
   // A parent's side chats. Rows read only ids, titles and whether one needs the user, so
@@ -1450,6 +1514,8 @@ export function createEnvironmentThreadShellAtoms(input: {
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
     threadWorkspaceAtom: (ref: ScopedThreadRef) => threadWorkspaceAtomFamily(threadKey(ref)),
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
+    childThreadPendingUserInputsAtom: (ref: ScopedThreadRef) =>
+      childThreadPendingUserInputsAtomFamily(threadKey(ref)),
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),

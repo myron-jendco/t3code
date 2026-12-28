@@ -6,8 +6,10 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   classifyCoordinatorWorkerBucket,
+  deriveCoordinatorInboxDigest,
   deriveCoordinatorOverview,
   extractModelSelectionEffort,
+  filterCoordinatorOverviewRows,
   resolveCoordinatorWorkerPool,
 } from "./coordinatorOverview.ts";
 import type { ThreadSubagentOverviewRow } from "./threadSubagents.ts";
@@ -240,5 +242,91 @@ describe("coordinatorOverview", () => {
     assert.equal(pool.find((p) => p.driver === "claudeAgent")?.availableModelCount, 2);
     assert.equal(pool.find((p) => p.driver === "codex")?.ready, false);
     assert.equal(pool.find((p) => p.driver === "antigravity")?.ready, false);
+  });
+
+  it("separates pinned threads, counts merged PRs, filters by query, and derives inbox digest", () => {
+    const overview = deriveCoordinatorOverview({
+      parentThread: {
+        id: ThreadId.make("coord-2"),
+        title: "Repo Reviews",
+        branch: "main",
+        worktreePath: null,
+        pullRequests: [],
+      },
+      rows: [
+        makeRow("p1", {
+          status: "completed",
+          childShell: makeChildShell("p1", {
+            title: "Speed up the Jendco storefront",
+            pinnedAt: "2026-12-27T00:00:00.000Z" as never,
+            pullRequests: [makePrLink(91, "merged"), makePrLink(92, "merged")],
+          }),
+        }),
+        makeRow("r1", {
+          active: true,
+          status: "running",
+          childShell: makeChildShell("r1", {
+            title: "Improve organic and AI search",
+            pullRequests: [makePrLink(93, "open")],
+          }),
+        }),
+      ],
+    });
+
+    assert.equal(overview.pinnedRows.length, 1);
+    assert.equal(overview.pinnedRows[0]?.mergedPullRequestCount, 2);
+    assert.equal(overview.unpinnedByBucket.resolved.length, 0);
+    assert.equal(overview.unpinnedByBucket.working.length, 1);
+
+    const filteredByPr = filterCoordinatorOverviewRows(overview.rows, "#93", "pull_requests");
+    assert.equal(filteredByPr.length, 1);
+    assert.equal(filteredByPr[0]?.row.childShell?.title, "Improve organic and AI search");
+
+    const digest = deriveCoordinatorInboxDigest(overview);
+    assert.equal(digest.stillWorking.length, 1);
+    assert.equal(digest.done.length, 1);
+    assert.equal(digest.needsYou.length, 0);
+    assert.equal(digest.allClear, false);
+  });
+
+  it("classifies unresolved message-mode worker questions in waiting_on_you until settled", () => {
+    const activeQuestion = classifyCoordinatorWorkerBucket({
+      parentThread: { branch: "main", worktreePath: null },
+      row: makeRow("msg-q", {
+        status: "completed",
+        childShell: makeChildShell("msg-q", {
+          status: "completed",
+          activityRunStatus: null,
+          pendingRuntimeRequest: {
+            id: "req-msg-q" as never,
+            kind: "user_input",
+            createdAt: "2026-12-27T00:00:00.000Z" as never,
+            blocking: false,
+          },
+        }),
+      }),
+    });
+    assert.equal(activeQuestion.bucket, "waiting_on_you");
+    assert.equal(activeQuestion.attentionKind, "user_input");
+
+    const settledQuestion = classifyCoordinatorWorkerBucket({
+      parentThread: { branch: "main", worktreePath: null },
+      row: makeRow("msg-q-settled", {
+        status: "completed",
+        childShell: makeChildShell("msg-q-settled", {
+          status: "completed",
+          activityRunStatus: null,
+          settledOverride: "settled",
+          pendingRuntimeRequest: {
+            id: "req-msg-q-settled" as never,
+            kind: "user_input",
+            createdAt: "2026-12-27T00:00:00.000Z" as never,
+            blocking: false,
+          },
+        }),
+      }),
+    });
+    assert.equal(settledQuestion.bucket, "resolved");
+    assert.equal(settledQuestion.attentionKind, null);
   });
 });

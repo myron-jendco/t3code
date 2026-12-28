@@ -26,6 +26,7 @@ import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixture
 import {
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
+  createChildThreadUserInputsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
   approvalTextParts,
@@ -540,6 +541,79 @@ it("loads only child approvals and retains their destination across environments
       .map((child) => ({ ...child, hasPendingApprovals: false, hasPendingUserInput: true })),
   );
   expect(registry.get(approvalsAtom(parent))).toEqual([]);
+  expect(readDetails).not.toHaveBeenCalled();
+  unmount();
+  registry.dispose();
+});
+
+it("loads only child user inputs and preserves model selection across environments", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const parent = { environmentId: local, threadId: ThreadId.make("parent") };
+  const childId = ThreadId.make("child");
+  const children = Atom.make(
+    [local, remote].map((environmentId) => ({
+      ...presentThreadShell(environmentId, v2ThreadShell),
+      id: childId,
+      title: `${environmentId} worker`,
+      hasPendingApprovals: false,
+      hasPendingUserInput: true,
+    })),
+  );
+  const details = Atom.family((key: string) =>
+    Atom.make<PendingThreadRequests | null>({
+      approvals: [],
+      userInputs: [
+        {
+          requestId: RuntimeRequestId.make(key),
+          createdAt: "2026-10-19T00:00:00Z",
+          questions: [
+            {
+              id: "deploy",
+              header: "Rollout",
+              question: "Deploy to staging?",
+              multiSelect: false,
+              options: [
+                { label: "Deploy now", description: "Push to staging" },
+                { label: "Hold in PR", description: "Wait for review" },
+              ],
+            },
+          ],
+          responseCapability: "message",
+          responseMode: "message",
+          dismissible: true,
+        },
+      ],
+    }),
+  );
+  const readDetails = vi.fn((ref: ScopedThreadRef) => details(threadKey(ref)));
+  const userInputsAtom = createChildThreadUserInputsAtom({
+    childThreadInputsAtom: () => children,
+    pendingRequestsAtom: readDetails,
+  });
+  const registry = AtomRegistry.make();
+  const unmount = registry.mount(userInputsAtom(parent));
+  const pending = registry.get(userInputsAtom(parent));
+  expect(pending.map((entry) => entry.thread)).toEqual(
+    [local, remote].map((environmentId) => ({ environmentId, threadId: childId })),
+  );
+  expect(pending.map((entry) => entry.title)).toEqual(["local worker", "remote worker"]);
+  expect(pending[0]?.modelSelection).toEqual(v2ThreadShell.modelSelection);
+
+  registry.set(details(threadKey({ environmentId: remote, threadId: childId })), {
+    approvals: [],
+    userInputs: [],
+  });
+  expect(registry.get(userInputsAtom(parent))).toEqual([pending[0]]);
+
+  readDetails.mockClear();
+  registry.set(
+    children,
+    registry
+      .get(children)
+      .map((child) => ({ ...child, hasPendingApprovals: true, hasPendingUserInput: false })),
+  );
+  expect(registry.get(userInputsAtom(parent))).toEqual([]);
   expect(readDetails).not.toHaveBeenCalled();
   unmount();
   registry.dispose();

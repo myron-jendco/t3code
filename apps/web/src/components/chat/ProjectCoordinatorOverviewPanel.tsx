@@ -3,11 +3,13 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   COORDINATOR_THREAD_BUCKETS,
   deriveCoordinatorOverview,
+  filterCoordinatorOverviewRows,
   MODEL_ROUTER_PLAYBOOK,
   resolveCoordinatorWorkerPool,
   type CoordinatorOverviewRow,
   type CoordinatorPullRequestEntry,
   type CoordinatorThreadBucket,
+  type CoordinatorThreadsFilter,
 } from "@t3tools/client-runtime/state/coordinator-overview";
 import {
   sideThreadComposer,
@@ -40,9 +42,13 @@ import {
   FilesIcon,
   GitBranchIcon,
   LayersIcon,
+  PinIcon,
+  PinOffIcon,
   RouteIcon,
+  SearchIcon,
   SquareIcon,
   TerminalSquareIcon,
+  XIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -69,6 +75,7 @@ import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment, threadFamilies } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
@@ -143,17 +150,53 @@ function bucketDotClass(bucket: CoordinatorThreadBucket): string {
   }
 }
 
+function OverviewSectionHeader(props: {
+  readonly label: string;
+  readonly count: number;
+  readonly dotClass?: string;
+  readonly icon?: ReactNode;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={props.expanded}
+      onClick={props.onToggle}
+      className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      {props.icon ??
+        (props.dotClass ? (
+          <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", props.dotClass)} />
+        ) : null)}
+      <span className="min-w-0 truncate font-medium text-muted-foreground text-xs">
+        {props.label}
+      </span>
+      <span aria-hidden className="text-muted-foreground/45 text-2xs">
+        ·
+      </span>
+      <span className="shrink-0 text-2xs tabular-nums text-muted-foreground/80">{props.count}</span>
+      <ChevronDownIcon
+        aria-hidden
+        className={cn(
+          "size-3 shrink-0 text-muted-foreground/75 transition-transform duration-150",
+          !props.expanded && "-rotate-90",
+        )}
+      />
+    </button>
+  );
+}
+
 function OverviewBucketHeader(props: {
   readonly bucket: CoordinatorThreadBucket;
   readonly count: number;
-  readonly collapsible?: boolean;
-  readonly expanded?: boolean;
-  readonly onToggle?: () => void;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
 }) {
   const gt = useGT();
   const label =
     props.bucket === "waiting_on_you"
-      ? gt`Waiting on you`
+      ? gt`Needs you`
       : props.bucket === "working"
         ? gt`Working`
         : props.bucket === "ready_for_review"
@@ -163,40 +206,15 @@ function OverviewBucketHeader(props: {
             : props.bucket === "idle"
               ? gt`Idle`
               : gt`Resolved`;
-  const inner = (
-    <>
-      <span
-        aria-hidden
-        className={cn("size-1.5 shrink-0 rounded-full", bucketDotClass(props.bucket))}
-      />
-      <span className="min-w-0 flex-1 truncate text-left font-medium text-muted-foreground text-xs">
-        {label}
-      </span>
-      <span className="shrink-0 text-2xs tabular-nums text-muted-foreground/80">{props.count}</span>
-      {props.collapsible ? (
-        <ChevronDownIcon
-          aria-hidden
-          className={cn(
-            "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
-            props.expanded === false && "-rotate-90",
-          )}
-        />
-      ) : null}
-    </>
+  return (
+    <OverviewSectionHeader
+      label={label}
+      count={props.count}
+      dotClass={bucketDotClass(props.bucket)}
+      expanded={props.expanded}
+      onToggle={props.onToggle}
+    />
   );
-  if (props.collapsible && props.onToggle) {
-    return (
-      <button
-        type="button"
-        aria-expanded={props.expanded}
-        onClick={props.onToggle}
-        className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-accent/50"
-      >
-        {inner}
-      </button>
-    );
-  }
-  return <div className="flex items-center gap-2 px-2 py-1.5">{inner}</div>;
 }
 
 function WorkerRowAction(props: {
@@ -245,13 +263,15 @@ function CoordinatorWorkerRow(props: {
   readonly stoppingId: string | null;
   readonly onOpenSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
   readonly onOpenInMain: (threadId: ThreadId) => void;
+  readonly onTogglePin: (threadId: ThreadId, currentlyPinned: boolean) => void;
   readonly onStopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const trigger = useSideThreadTrigger();
   const { entry } = props;
-  const { row, effortLabel, primaryPullRequest, attentionKind } = entry;
+  const { row, pinned, effortLabel, primaryPullRequest, mergedPullRequestCount, attentionKind } =
+    entry;
   const { subagent, rawSubagent, childShell, childThreadId, status, active } = row;
 
   const title = formatSubagentDisplayTitle(
@@ -391,26 +411,6 @@ function CoordinatorWorkerRow(props: {
           </span>
         </div>
 
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-2xs text-muted-foreground">
-          {modelLabel ? (
-            <span className="shrink-0 font-medium text-foreground/75">
-              {effortLabel ? `${modelLabel} · ${effortLabel}` : modelLabel}
-            </span>
-          ) : null}
-          {primaryPullRequest ? (
-            <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-foreground/75">
-              <PullRequestGlyph.pullRequest className="size-2.5 shrink-0" />
-              {`#${primaryPullRequest.number}`}
-            </span>
-          ) : null}
-          {branchLabel ? (
-            <span className="inline-flex min-w-0 max-w-32 shrink-0 items-center gap-0.5 font-mono">
-              <GitBranchIcon aria-hidden className="size-2.5 shrink-0" />
-              <MiddleTruncate value={branchLabel} showTitle={false} />
-            </span>
-          ) : null}
-        </div>
-
         {preview ? (
           <p
             dir="auto"
@@ -421,6 +421,55 @@ function CoordinatorWorkerRow(props: {
           >
             {preview}
           </p>
+        ) : null}
+
+        {modelLabel || primaryPullRequest || mergedPullRequestCount > 0 || branchLabel ? (
+          <div className="mt-1 flex min-w-0 flex-col gap-1 border-l border-border/65 pl-2.5 text-2xs text-muted-foreground">
+            {primaryPullRequest || mergedPullRequestCount > 0 ? (
+              <div className="flex min-w-0 items-center gap-1.5 font-mono text-foreground/80">
+                <PullRequestGlyph.pullRequest className="size-3 shrink-0 text-muted-foreground" />
+                {mergedPullRequestCount > 1 && primaryPullRequest?.snapshot?.state !== "open" ? (
+                  <span>
+                    <T>
+                      <Var>{mergedPullRequestCount}</Var> merged
+                    </T>
+                  </span>
+                ) : primaryPullRequest ? (
+                  <>
+                    <span>{`#${primaryPullRequest.number}`}</span>
+                    {primaryPullRequest.snapshot?.state === "merged" ? (
+                      <span className="font-sans text-muted-foreground">
+                        <T>Merged</T>
+                      </span>
+                    ) : primaryPullRequest.snapshot?.reviewDecision === "approved" ? (
+                      <span className="font-sans text-success-foreground">
+                        <T>Approved</T>
+                      </span>
+                    ) : primaryPullRequest.snapshot?.isDraft ? (
+                      <span className="font-sans text-muted-foreground">
+                        <T>Draft</T>
+                      </span>
+                    ) : null}
+                  </>
+                ) : null}
+              </div>
+            ) : null}
+            {modelLabel || branchLabel ? (
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                {modelLabel ? (
+                  <span className="shrink-0 font-medium text-foreground/75">
+                    {effortLabel ? `${modelLabel} · ${effortLabel}` : modelLabel}
+                  </span>
+                ) : null}
+                {branchLabel ? (
+                  <span className="inline-flex min-w-0 max-w-36 shrink-0 items-center gap-0.5 font-mono text-muted-foreground/90">
+                    <GitBranchIcon aria-hidden className="size-2.5 shrink-0" />
+                    <MiddleTruncate value={branchLabel} showTitle={false} />
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </div>
@@ -505,6 +554,18 @@ function CoordinatorWorkerRow(props: {
                 <Spinner size="xs" />
               ) : (
                 <SquareIcon aria-hidden className="size-3 fill-current text-destructive" />
+              )}
+            </WorkerRowAction>
+          ) : null}
+          {childThreadId !== null && props.canOperate ? (
+            <WorkerRowAction
+              label={pinned ? gt`Unpin thread` : gt`Pin thread`}
+              onClick={() => props.onTogglePin(childThreadId, pinned)}
+            >
+              {pinned ? (
+                <PinOffIcon aria-hidden className="size-3.5" />
+              ) : (
+                <PinIcon aria-hidden className="size-3.5" />
               )}
             </WorkerRowAction>
           ) : null}
@@ -755,13 +816,21 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
   );
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow);
+  const pinThreadCommand = useOrchestrationCommand(threadEnvironment.pin, {
+    reportFailure: false,
+  });
+  const unpinThreadCommand = useOrchestrationCommand(threadEnvironment.unpin, {
+    reportFailure: false,
+  });
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
   );
   const [activeTab, setActiveTab] = useState<OverviewTab>("threads");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [threadsFilter, setThreadsFilter] = useState<CoordinatorThreadsFilter>("all");
   const [stoppingId, setStoppingId] = useState<string | null>(null);
-  const [resolvedExpandedOverride, setResolvedExpandedOverride] = useState<boolean | null>(null);
+  const [collapsedSections, setCollapsedSections] = useState<Readonly<Record<string, boolean>>>({});
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
   const subagentsOverview = deriveThreadSubagentsOverview({
@@ -828,6 +897,18 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
     }
   };
 
+  const togglePinWorker = async (targetThreadId: ThreadId, currentlyPinned: boolean) => {
+    const result = currentlyPinned
+      ? await unpinThreadCommand({ environmentId, input: { threadId: targetThreadId } })
+      : await pinThreadCommand({ environmentId, input: { threadId: targetThreadId } });
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: currentlyPinned ? gt`Could not unpin thread` : gt`Could not pin thread`,
+      });
+    }
+  };
+
   const hasNonResolved =
     coordinatorOverview.counts.waiting_on_you +
       coordinatorOverview.counts.working +
@@ -835,7 +916,22 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
       coordinatorOverview.counts.landing +
       coordinatorOverview.counts.idle >
     0;
-  const resolvedExpanded = resolvedExpandedOverride ?? !hasNonResolved;
+  const isSectionExpanded = (sectionKey: string, defaultExpanded: boolean) =>
+    collapsedSections[sectionKey] === undefined ? defaultExpanded : !collapsedSections[sectionKey];
+  const toggleSection = (sectionKey: string, currentlyExpanded: boolean) => {
+    setCollapsedSections((prev) => ({ ...prev, [sectionKey]: currentlyExpanded }));
+  };
+  const hasSearchOrFilter = searchQuery.trim().length > 0 || threadsFilter !== "all";
+  const filteredRows = hasSearchOrFilter
+    ? filterCoordinatorOverviewRows(coordinatorOverview.rows, searchQuery, threadsFilter)
+    : coordinatorOverview.rows;
+  const visiblePinnedRows = hasSearchOrFilter
+    ? filteredRows.filter((entry) => entry.pinned)
+    : coordinatorOverview.pinnedRows;
+  const visibleUnpinnedByBucket = (bucket: CoordinatorThreadBucket) =>
+    hasSearchOrFilter
+      ? filteredRows.filter((entry) => !entry.pinned && entry.bucket === bucket)
+      : coordinatorOverview.unpinnedByBucket[bucket];
 
   const loadingEmpty =
     coordinatorOverview.totalCount === 0 &&
@@ -856,7 +952,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
             <div className="flex min-w-0 items-center gap-1.5">
               <LayersIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               <h2 className="truncate font-medium text-foreground text-sm">
-                <T>Overview</T>
+                <T>Project threads</T>
               </h2>
               <Badge variant="secondary" size="sm">
                 <T>Beta</T>
@@ -1015,60 +1111,186 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
             </div>
           </ScrollArea>
         ) : (
-          <ScrollArea scrollFade className="min-h-0 flex-1">
-            <div className="flex flex-col gap-3 p-2">
-              {COORDINATOR_THREAD_BUCKETS.map((bucket) => {
-                const items = coordinatorOverview.byBucket[bucket];
-                if (items.length === 0) return null;
-                const isResolved = bucket === "resolved";
-                const showRows = !isResolved || resolvedExpanded;
-                return (
-                  <section
-                    key={bucket}
-                    data-coordinator-bucket={bucket}
-                    className="flex flex-col gap-0.5"
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="flex shrink-0 flex-col gap-1.5 border-b border-border/50 px-2.5 py-2">
+              <div className="relative flex items-center">
+                <SearchIcon
+                  aria-hidden
+                  className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground/75"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder={gt`Search threads`}
+                  aria-label={gt`Search threads`}
+                  data-coordinator-thread-search=""
+                  className="h-7.5 w-full rounded-md border border-border/60 bg-muted/35 pr-7 pl-8 text-xs text-foreground placeholder:text-muted-foreground/75 focus:border-ring/60 focus:bg-background focus:outline-hidden"
+                />
+                {searchQuery.length > 0 ? (
+                  <button
+                    type="button"
+                    aria-label={gt`Clear search`}
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-1.5 inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground"
                   >
-                    <OverviewBucketHeader
-                      bucket={bucket}
-                      count={items.length}
-                      collapsible={isResolved}
-                      expanded={resolvedExpanded}
-                      {...(isResolved
-                        ? { onToggle: () => setResolvedExpandedOverride(!resolvedExpanded) }
-                        : {})}
-                    />
-                    {showRows ? (
-                      <div role="list" className="flex flex-col gap-0.5">
-                        {items.map((entry) => (
-                          <CoordinatorWorkerRow
-                            key={entry.row.key}
-                            entry={entry}
-                            threadRef={threadRef}
-                            currentThread={currentThread}
-                            currentProject={
-                              currentThread?.projectId !== undefined
-                                ? projectsById.get(currentThread.projectId)
-                                : undefined
-                            }
-                            projectsById={projectsById}
-                            providers={providers}
-                            providersByInstanceId={providersByInstanceId}
-                            openSurfaceIds={openSurfaceIds}
-                            canOperate={canOperate}
-                            canOperateWorkflow={canOperateWorkflow}
-                            stoppingId={stoppingId}
-                            onOpenSideThread={openSide}
-                            onOpenInMain={openInMain}
-                            onStopTarget={(key, target) => void stopTarget(key, target)}
-                          />
-                        ))}
-                      </div>
-                    ) : null}
-                  </section>
-                );
-              })}
+                    <XIcon aria-hidden className="size-3" />
+                  </button>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { id: "all" as const, label: gt`All` },
+                    { id: "needs_you" as const, label: gt`Needs you` },
+                    { id: "active" as const, label: gt`Active` },
+                    { id: "pull_requests" as const, label: gt`PRs` },
+                  ] as const
+                ).map((chip) => {
+                  const selected = threadsFilter === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setThreadsFilter(chip.id)}
+                      className={cn(
+                        "inline-flex h-5.5 cursor-pointer items-center rounded-md px-2 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        selected
+                          ? "bg-accent text-foreground"
+                          : "text-muted-foreground hover:bg-accent/45 hover:text-foreground",
+                      )}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </ScrollArea>
+
+            <ScrollArea scrollFade className="min-h-0 flex-1">
+              <div className="flex flex-col gap-3 p-2">
+                {filteredRows.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-10 text-center">
+                    <p className="font-medium text-foreground text-xs">
+                      <T>No matching threads</T>
+                    </p>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        setSearchQuery("");
+                        setThreadsFilter("all");
+                      }}
+                    >
+                      <T>Reset filter</T>
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    {visiblePinnedRows.length > 0 ? (
+                      <section data-coordinator-bucket="pinned" className="flex flex-col gap-0.5">
+                        <OverviewSectionHeader
+                          label={gt`Pinned`}
+                          count={visiblePinnedRows.length}
+                          icon={
+                            <PinIcon
+                              aria-hidden
+                              className="size-3 shrink-0 text-muted-foreground"
+                            />
+                          }
+                          expanded={isSectionExpanded("pinned", true)}
+                          onToggle={() =>
+                            toggleSection("pinned", isSectionExpanded("pinned", true))
+                          }
+                        />
+                        {isSectionExpanded("pinned", true) ? (
+                          <div role="list" className="flex flex-col gap-0.5">
+                            {visiblePinnedRows.map((entry) => (
+                              <CoordinatorWorkerRow
+                                key={entry.row.key}
+                                entry={entry}
+                                threadRef={threadRef}
+                                currentThread={currentThread}
+                                currentProject={
+                                  currentThread?.projectId !== undefined
+                                    ? projectsById.get(currentThread.projectId)
+                                    : undefined
+                                }
+                                projectsById={projectsById}
+                                providers={providers}
+                                providersByInstanceId={providersByInstanceId}
+                                openSurfaceIds={openSurfaceIds}
+                                canOperate={canOperate}
+                                canOperateWorkflow={canOperateWorkflow}
+                                stoppingId={stoppingId}
+                                onOpenSideThread={openSide}
+                                onOpenInMain={openInMain}
+                                onTogglePin={(id, pinnedNow) => void togglePinWorker(id, pinnedNow)}
+                                onStopTarget={(key, target) => void stopTarget(key, target)}
+                              />
+                            ))}
+                          </div>
+                        ) : null}
+                      </section>
+                    ) : null}
+
+                    {COORDINATOR_THREAD_BUCKETS.map((bucket) => {
+                      const items = visibleUnpinnedByBucket(bucket);
+                      if (items.length === 0) return null;
+                      const defaultExpanded =
+                        bucket !== "resolved" || hasSearchOrFilter || !hasNonResolved;
+                      const expanded = isSectionExpanded(bucket, defaultExpanded);
+                      return (
+                        <section
+                          key={bucket}
+                          data-coordinator-bucket={bucket}
+                          className="flex flex-col gap-0.5"
+                        >
+                          <OverviewBucketHeader
+                            bucket={bucket}
+                            count={items.length}
+                            expanded={expanded}
+                            onToggle={() => toggleSection(bucket, expanded)}
+                          />
+                          {expanded ? (
+                            <div role="list" className="flex flex-col gap-0.5">
+                              {items.map((entry) => (
+                                <CoordinatorWorkerRow
+                                  key={entry.row.key}
+                                  entry={entry}
+                                  threadRef={threadRef}
+                                  currentThread={currentThread}
+                                  currentProject={
+                                    currentThread?.projectId !== undefined
+                                      ? projectsById.get(currentThread.projectId)
+                                      : undefined
+                                  }
+                                  projectsById={projectsById}
+                                  providers={providers}
+                                  providersByInstanceId={providersByInstanceId}
+                                  openSurfaceIds={openSurfaceIds}
+                                  canOperate={canOperate}
+                                  canOperateWorkflow={canOperateWorkflow}
+                                  stoppingId={stoppingId}
+                                  onOpenSideThread={openSide}
+                                  onOpenInMain={openInMain}
+                                  onTogglePin={(id, pinnedNow) =>
+                                    void togglePinWorker(id, pinnedNow)
+                                  }
+                                  onStopTarget={(key, target) => void stopTarget(key, target)}
+                                />
+                              ))}
+                            </div>
+                          ) : null}
+                        </section>
+                      );
+                    })}
+                  </>
+                )}
+              </div>
+            </ScrollArea>
+          </div>
         )}
 
         <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-border/60 px-3 py-1.5 text-2xs text-muted-foreground">
