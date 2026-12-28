@@ -2219,6 +2219,18 @@ function OpenCommandPaletteDialog(props: {
     });
   }
   const contextualProjectGroup = currentProjectGroup ?? projectGroups[0] ?? null;
+  actionItems.push({
+    kind: "action",
+    value: "action:open-projects-directory",
+    searchTerms: ["projects", "projects beta", "coordinator", "workspaces", "directory", "grid"],
+    title: gt`Open Projects directory`,
+    description: gt`Browse workspaces and jump into their coordinator inbox`,
+    icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/projects" });
+    },
+  });
+
   if (contextualProjectGroup) {
     actionItems.push({
       kind: "action",

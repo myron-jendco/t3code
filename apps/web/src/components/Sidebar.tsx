@@ -81,7 +81,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { ChevronDownIcon, ListFilterIcon, PlusIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, LayersIcon, ListFilterIcon, PlusIcon, XIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -3850,6 +3850,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
+            {!isSearchingThreads ? (
+              <div className="mt-1 px-0.5">
+                <button
+                  type="button"
+                  data-sidebar-projects-link=""
+                  aria-current={routeUtilityPathname === "/projects" ? "page" : undefined}
+                  onClick={() => {
+                    if (isMobile) setOpenMobile(false);
+                    void router.navigate({ to: "/projects" });
+                  }}
+                  className={cn(
+                    "flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    routeUtilityPathname === "/projects"
+                      ? "bg-sidebar-row-hover text-sidebar-foreground"
+                      : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <LayersIcon
+                      aria-hidden
+                      className="size-4 shrink-0 text-(--sidebar-icon-color)"
+                    />
+                    <span className="truncate">
+                      <T>Projects</T>
+                    </span>
+                  </span>
+                  <span className="rounded border border-border/70 bg-muted/60 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground leading-none">
+                    <T>Beta</T>
+                  </span>
+                </button>
+              </div>
+            ) : null}
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
               <div className="mt-1 flex px-2">
                 <SharedTooltipTrigger

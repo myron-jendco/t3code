@@ -1,11 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   COORDINATOR_THREAD_BUCKETS,
+  deriveCoordinatorArtifacts,
   deriveCoordinatorOverview,
   filterCoordinatorOverviewRows,
   MODEL_ROUTER_PLAYBOOK,
   resolveCoordinatorWorkerPool,
+  type CoordinatorArtifactItem,
   type CoordinatorOverviewRow,
   type CoordinatorPullRequestEntry,
   type CoordinatorThreadBucket,
@@ -38,10 +41,13 @@ import {
   ArrowUpRightIcon,
   BotIcon,
   ChevronDownIcon,
+  FileCode2Icon,
   FileDiffIcon,
   FilesIcon,
+  FileTextIcon,
   GitBranchIcon,
   LayersIcon,
+  ListChecksIcon,
   PinIcon,
   PinOffIcon,
   RouteIcon,
@@ -90,6 +96,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { AgentElapsed } from "./AgentElapsed";
+import { CoordinatorContextPanel } from "./CoordinatorContextPanel";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import {
@@ -99,7 +106,7 @@ import {
 } from "./threadSubagentsPanel.logic";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 
-type OverviewTab = "threads" | "pull-requests" | "routing";
+type OverviewTab = "threads" | "context" | "pull-requests" | "routing";
 
 function nonEmptyTitle(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
@@ -583,6 +590,111 @@ function CoordinatorWorkerRow(props: {
   );
 }
 
+function CoordinatorArtifactsCarousel(props: {
+  readonly artifacts: ReadonlyArray<CoordinatorArtifactItem>;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly onOpenArtifact: (artifact: CoordinatorArtifactItem) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  if (props.artifacts.length === 0) return null;
+
+  return (
+    <section data-coordinator-artifacts-strip="" className="flex flex-col gap-1.5">
+      <button
+        type="button"
+        aria-expanded={props.expanded}
+        onClick={props.onToggle}
+        className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-accent/55 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span className="font-medium text-2xs text-muted-foreground">
+          <T>Artifacts</T>
+        </span>
+        <span className="text-2xs tabular-nums text-muted-foreground/75">
+          {props.artifacts.length}
+        </span>
+        <ChevronDownIcon
+          aria-hidden
+          className={cn(
+            "size-3 shrink-0 text-muted-foreground/70 transition-transform",
+            !props.expanded && "-rotate-90",
+          )}
+        />
+      </button>
+
+      {props.expanded ? (
+        <div
+          role="list"
+          aria-label={gt`Project artifacts`}
+          className="flex gap-2 overflow-x-auto px-1 pb-1"
+        >
+          {props.artifacts.map((artifact) => {
+            const kindIcon =
+              artifact.kind === "pull_request" ? (
+                <PullRequestGlyph.pullRequest className="size-3 shrink-0 text-info" />
+              ) : artifact.kind === "plan" ? (
+                <ListChecksIcon aria-hidden className="size-3 shrink-0 text-primary" />
+              ) : artifact.kind === "file" ? (
+                <FileCode2Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+              ) : (
+                <FileTextIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+              );
+
+            return (
+              <button
+                key={artifact.id}
+                type="button"
+                role="listitem"
+                data-coordinator-artifact-card={artifact.kind}
+                onClick={() => props.onOpenArtifact(artifact)}
+                className="group flex w-38 shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border border-border/75 bg-card/90 text-left shadow-2xs transition-colors hover:border-border hover:bg-accent/45 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <div className="flex h-15 flex-col gap-1 border-b border-border/50 bg-muted/35 p-2">
+                  <div className="flex items-center justify-between gap-1">
+                    {kindIcon}
+                    {artifact.mergedCount && artifact.mergedCount > 0 ? (
+                      <span className="truncate font-medium text-3xs text-muted-foreground">
+                        <T>
+                          <Var>{artifact.mergedCount}</Var> merged
+                        </T>
+                      </span>
+                    ) : artifact.badgeLabel ? (
+                      <span className="truncate font-medium text-3xs text-muted-foreground">
+                        {typeof artifact.badgeLabel === "string"
+                          ? artifact.badgeLabel
+                          : m(artifact.badgeLabel)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="line-clamp-2 text-3xs text-muted-foreground/90 leading-snug">
+                    {artifact.previewLines[0] ?? artifact.sourceTitle}
+                  </p>
+                </div>
+                <div className="flex flex-col gap-0.5 px-2 py-1.5">
+                  <span className="truncate font-medium text-foreground text-2xs">
+                    {artifact.title}
+                  </span>
+                  <div className="flex items-center justify-between gap-1 text-3xs text-muted-foreground">
+                    <span className="truncate">
+                      {formatSubagentDisplayTitle(artifact.sourceTitle)}
+                    </span>
+                    {artifact.updatedAt ? (
+                      <span className="shrink-0 tabular-nums">
+                        <RelativeTime timestamp={artifact.updatedAt} />
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function CoordinatorPullRequestsList(props: {
   readonly pullRequests: ReadonlyArray<CoordinatorPullRequestEntry>;
   readonly projectId: ProjectId | null;
@@ -846,6 +958,10 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
     rows: subagentsOverview.rows,
     parentThread: currentShell?.source ?? projection?.thread ?? null,
   });
+  const coordinatorArtifacts = deriveCoordinatorArtifacts({
+    overview: coordinatorOverview,
+    projection,
+  });
 
   const projectsById = new Map<string, ReturnType<typeof useProjects>[number]>();
   for (const project of allProjects) {
@@ -858,6 +974,31 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
   }
   const workerPool = resolveCoordinatorWorkerPool(providers);
   const openSurfaceIds = new Set(openSurfaces.map((surface) => surface.id));
+
+  const currentProject =
+    currentThread?.projectId !== undefined
+      ? (projectsById.get(currentThread.projectId) ?? null)
+      : null;
+  const currentWorkspaceCwd = currentThread?.worktreePath ?? currentProject?.workspaceRoot ?? null;
+
+  const openArtifact = (artifact: CoordinatorArtifactItem) => {
+    if (artifact.filePath) {
+      useRightPanelStore.getState().openFile(threadRef, projectPanelPath(artifact.filePath));
+      return;
+    }
+    if (artifact.pullRequest && currentThread?.projectId) {
+      useRightPanelStore.getState().openPullRequest(threadRef, {
+        projectId: currentThread.projectId,
+        repository: artifact.pullRequest.repository,
+        number: artifact.pullRequest.number,
+        host: artifact.pullRequest.host,
+      });
+      return;
+    }
+    if (artifact.sourceThreadId !== threadId) {
+      openSide(artifact.sourceThreadId, "primary");
+    }
+  };
 
   const openSide = (targetThreadId: ThreadId, intent: SideThreadOpenIntent) => {
     const target = openSideThread({
@@ -974,7 +1115,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
           <div
             role="tablist"
             aria-label={gt`Project coordinator sections`}
-            className="grid grid-cols-3 rounded-lg bg-muted/50 p-0.5"
+            className="grid grid-cols-4 rounded-lg bg-muted/50 p-0.5"
           >
             {(
               [
@@ -984,8 +1125,13 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
                   count: coordinatorOverview.totalCount,
                 },
                 {
+                  id: "context" as const,
+                  label: gt`Context`,
+                  count: null,
+                },
+                {
                   id: "pull-requests" as const,
-                  label: gt`Pull requests`,
+                  label: gt`PRs`,
                   count: coordinatorOverview.pullRequests.length,
                 },
                 {
@@ -1020,7 +1166,13 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
           </div>
         </div>
 
-        {activeTab === "pull-requests" ? (
+        {activeTab === "context" ? (
+          <CoordinatorContextPanel
+            threadRef={threadRef}
+            project={currentProject}
+            cwd={currentWorkspaceCwd}
+          />
+        ) : activeTab === "pull-requests" ? (
           <CoordinatorPullRequestsList
             pullRequests={coordinatorOverview.pullRequests}
             projectId={currentThread?.projectId ?? null}
@@ -1188,6 +1340,17 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
                   </div>
                 ) : (
                   <>
+                    {!hasSearchOrFilter && coordinatorArtifacts.length > 0 ? (
+                      <CoordinatorArtifactsCarousel
+                        artifacts={coordinatorArtifacts}
+                        expanded={isSectionExpanded("artifacts", true)}
+                        onToggle={() =>
+                          toggleSection("artifacts", isSectionExpanded("artifacts", true))
+                        }
+                        onOpenArtifact={openArtifact}
+                      />
+                    ) : null}
+
                     {visiblePinnedRows.length > 0 ? (
                       <section data-coordinator-bucket="pinned" className="flex flex-col gap-0.5">
                         <OverviewSectionHeader

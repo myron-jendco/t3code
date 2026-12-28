@@ -1,9 +1,19 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import * as DateTime from "effect/DateTime";
 import { msg, type Msg } from "gt-i18n";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+  ThreadStructureTurnItem,
+} from "./models.ts";
 import { subagentRequest } from "./threads.ts";
 import type { ThreadSubagentOverviewRow } from "./threadSubagents.ts";
 
@@ -497,4 +507,362 @@ export function deriveCoordinatorInboxDigest(
     totalCount: overview.totalCount,
     allClear: needsYou.length === 0 && stillWorking.length === 0 && overview.totalCount > 0,
   };
+}
+
+export type CoordinatorArtifactKind = "plan" | "pull_request" | "file" | "report";
+
+export interface CoordinatorArtifactItem {
+  readonly id: string;
+  readonly kind: CoordinatorArtifactKind;
+  readonly title: string;
+  readonly previewLines: ReadonlyArray<string>;
+  readonly badgeLabel: string | Msg | null;
+  readonly mergedCount?: number;
+  readonly sourceThreadId: ThreadId;
+  readonly sourceTitle: string;
+  readonly updatedAt: string | null;
+  readonly filePath: string | null;
+  readonly pullRequest: ThreadPullRequestLink | null;
+}
+
+function summarizeLines(text: string | null | undefined, maxLines = 3): ReadonlyArray<string> {
+  if (!text) return [];
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^#+\s*/, "").trim())
+    .filter((line) => line.length > 0)
+    .slice(0, maxLines);
+}
+
+function extractPlanHeading(markdown: string, fallback: string): string {
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith("#")) {
+      const heading = line.replace(/^#+\s*/, "").trim();
+      if (heading.length > 0) return heading;
+    }
+    return line.slice(0, 84);
+  }
+  return fallback;
+}
+
+/**
+ * Collects tangible outputs (plans, pull requests, changed files, and worker reports) for the
+ * horizontal Artifacts carousel inside the Coordinator's Threads pane.
+ */
+export function deriveCoordinatorArtifacts(input: {
+  readonly overview: Pick<CoordinatorOverviewSummary, "rows" | "pullRequests">;
+  readonly projection: {
+    readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "title">;
+    readonly turnItems: ReadonlyArray<
+      OrchestrationV2ThreadProjection["turnItems"][number] | ThreadStructureTurnItem
+    >;
+  } | null;
+}): ReadonlyArray<CoordinatorArtifactItem> {
+  const items: CoordinatorArtifactItem[] = [];
+  const seenIds = new Set<string>();
+  const pushUnique = (item: CoordinatorArtifactItem) => {
+    if (seenIds.has(item.id)) return;
+    seenIds.add(item.id);
+    items.push(item);
+  };
+
+  if (input.projection !== null) {
+    const parentId = input.projection.thread.id;
+    const parentTitle = input.projection.thread.title;
+    for (const turnItem of input.projection.turnItems) {
+      if (turnItem.type === "proposed_plan") {
+        const heading = extractPlanHeading(turnItem.markdown, turnItem.title ?? parentTitle);
+        pushUnique({
+          id: `plan:${turnItem.planId}`,
+          kind: "plan",
+          title: heading,
+          previewLines: summarizeLines(turnItem.markdown, 3),
+          badgeLabel: msg("Plan"),
+          sourceThreadId: parentId,
+          sourceTitle: parentTitle,
+          updatedAt:
+            "updatedAt" in turnItem && turnItem.updatedAt
+              ? DateTime.formatIso(turnItem.updatedAt)
+              : null,
+          filePath: null,
+          pullRequest: null,
+        });
+      } else if (turnItem.type === "file_change") {
+        const fileName = turnItem.fileName;
+        const baseName = fileName.split(/[\\/]/).at(-1) ?? fileName;
+        const additions = turnItem.additions ?? 0;
+        const deletions = turnItem.deletions ?? 0;
+        const stats = additions > 0 || deletions > 0 ? `+${additions} -${deletions}` : null;
+        pushUnique({
+          id: `file:${fileName}`,
+          kind: "file",
+          title: baseName,
+          previewLines: [fileName],
+          badgeLabel: stats,
+          sourceThreadId: parentId,
+          sourceTitle: parentTitle,
+          updatedAt:
+            "updatedAt" in turnItem && turnItem.updatedAt
+              ? DateTime.formatIso(turnItem.updatedAt)
+              : null,
+          filePath: fileName,
+          pullRequest: null,
+        });
+      }
+    }
+  }
+
+  for (const prEntry of input.overview.pullRequests) {
+    const snapshot = prEntry.link.snapshot;
+    const stateLabel: string | Msg =
+      snapshot?.state === "merged"
+        ? msg("Merged")
+        : snapshot?.reviewDecision === "approved"
+          ? msg("Approved")
+          : snapshot?.isDraft
+            ? msg("Draft")
+            : snapshot?.state === "closed"
+              ? msg("Closed")
+              : msg("Open");
+    const diffLine =
+      snapshot?.additions !== undefined && snapshot?.deletions !== undefined
+        ? `+${snapshot.additions} -${snapshot.deletions}`
+        : null;
+    pushUnique({
+      id: `pr:${prEntry.key}`,
+      kind: "pull_request",
+      title: snapshot?.title ?? `#${prEntry.link.number}`,
+      previewLines: [
+        `#${prEntry.link.number}${diffLine ? ` · ${diffLine}` : ""}`,
+        prEntry.sourceTitle,
+      ],
+      badgeLabel: stateLabel,
+      sourceThreadId: prEntry.sourceThreadId,
+      sourceTitle: prEntry.sourceTitle,
+      updatedAt: snapshot?.updatedAt ?? prEntry.link.linkedAt,
+      filePath: null,
+      pullRequest: prEntry.link,
+    });
+  }
+
+  for (const entry of input.overview.rows) {
+    const result = entry.row.subagent?.result?.trim();
+    if (!result || result.length < 24) continue;
+    const targetId = entry.row.childShell?.id ?? entry.row.subagent?.childThreadId ?? null;
+    if (!targetId) continue;
+    const title = entry.row.childShell?.title ?? entry.row.subagent?.title ?? result.slice(0, 48);
+    pushUnique({
+      id: `report:${entry.row.key}`,
+      kind: "report",
+      title,
+      previewLines: summarizeLines(result, 3),
+      badgeLabel: entry.mergedPullRequestCount > 0 ? null : msg("Report"),
+      ...(entry.mergedPullRequestCount > 0 ? { mergedCount: entry.mergedPullRequestCount } : {}),
+      sourceThreadId: targetId,
+      sourceTitle: title,
+      updatedAt: entry.row.updatedAt ? DateTime.formatIso(entry.row.updatedAt) : null,
+      filePath: null,
+      pullRequest: entry.primaryPullRequest,
+    });
+  }
+
+  return [...items].sort((left, right) => {
+    const leftMs = left.updatedAt ? Date.parse(left.updatedAt) : 0;
+    const rightMs = right.updatedAt ? Date.parse(right.updatedAt) : 0;
+    return (Number.isNaN(rightMs) ? 0 : rightMs) - (Number.isNaN(leftMs) ? 0 : leftMs);
+  });
+}
+
+/** Well-known project instruction and memory filenames surfaced at the top of the Context tab. */
+const COORDINATOR_INSTRUCTION_FILES = [
+  "CLAUDE.md",
+  "AGENTS.md",
+  ".claude/CLAUDE.md",
+  "README.md",
+  ".cursorrules",
+  "t3.json",
+] as const;
+
+export interface ClassifiedProjectContextEntries {
+  readonly instructionFiles: ReadonlyArray<ProjectEntry>;
+  readonly directories: ReadonlyArray<ProjectEntry>;
+  readonly files: ReadonlyArray<ProjectEntry>;
+}
+
+/** Separates workspace entries into instruction/memory files, folders, and regular files. */
+export function classifyProjectContextEntries(
+  entries: ReadonlyArray<ProjectEntry>,
+  query = "",
+): ClassifiedProjectContextEntries {
+  const normalizedQuery = query.trim().toLowerCase();
+  const instructionSet = new Set<string>(
+    COORDINATOR_INSTRUCTION_FILES.map((name) => name.toLowerCase()),
+  );
+  const instructionFiles: ProjectEntry[] = [];
+  const directories: ProjectEntry[] = [];
+  const files: ProjectEntry[] = [];
+
+  for (const entry of entries) {
+    if (normalizedQuery.length > 0 && !entry.path.toLowerCase().includes(normalizedQuery)) {
+      continue;
+    }
+    if (entry.kind === "directory") {
+      directories.push(entry);
+      continue;
+    }
+    const lower = entry.path.toLowerCase();
+    const baseName = lower.split(/[\\/]/).at(-1) ?? lower;
+    if (instructionSet.has(lower) || instructionSet.has(baseName)) {
+      instructionFiles.push(entry);
+    } else {
+      files.push(entry);
+    }
+  }
+
+  const byPath = (left: ProjectEntry, right: ProjectEntry) => left.path.localeCompare(right.path);
+  return {
+    instructionFiles: [...instructionFiles].sort(byPath),
+    directories: [...directories].sort(byPath),
+    files: [...files].sort(byPath),
+  };
+}
+
+export type CoordinatorProjectDirectorySort = "recent" | "name" | "activity";
+
+export interface CoordinatorProjectCardSummary {
+  readonly project: EnvironmentProject;
+  readonly pinned: boolean;
+  readonly coordinatorThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly latestCoordinatorThread: EnvironmentThreadShell | null;
+  readonly activeCoordinatorCount: number;
+  readonly needsYouCount: number;
+  readonly openPullRequestCount: number;
+  readonly totalThreadCount: number;
+  readonly trackedRepoCount: number;
+  readonly lastActivityAt: string;
+}
+
+function parseTimestamp(value: string | null | undefined): number {
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+/** Aggregates projects and their Coordinator threads for the Projects (Beta) 2-column directory. */
+export function deriveCoordinatorProjectDirectory(input: {
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+}): ReadonlyArray<CoordinatorProjectCardSummary> {
+  const threadsByProjectKey = new Map<string, EnvironmentThreadShell[]>();
+  for (const thread of input.threads) {
+    if (thread.deletedAt !== null || thread.archivedAt !== null) continue;
+    const key = `${thread.environmentId}:${thread.projectId}`;
+    const bucket = threadsByProjectKey.get(key);
+    if (bucket) bucket.push(thread);
+    else threadsByProjectKey.set(key, [thread]);
+  }
+
+  const cards: CoordinatorProjectCardSummary[] = [];
+  for (const project of input.projects) {
+    if (project.archivedAt != null) continue;
+    const key = `${project.environmentId}:${project.id}`;
+    const projectThreads = threadsByProjectKey.get(key) ?? [];
+    const coordinatorThreads = projectThreads
+      .filter((thread) => thread.interactionMode === "coordinator")
+      .sort((left, right) => parseTimestamp(right.updatedAt) - parseTimestamp(left.updatedAt));
+
+    let activeCoordinatorCount = 0;
+    let needsYouCount = 0;
+    const seenPrKeys = new Set<string>();
+    let latestMs = parseTimestamp(project.updatedAt);
+    let lastActivityAt = project.updatedAt;
+
+    for (const thread of projectThreads) {
+      const updatedMs = parseTimestamp(thread.updatedAt);
+      if (updatedMs > latestMs) {
+        latestMs = updatedMs;
+        lastActivityAt = thread.updatedAt;
+      }
+      if (
+        thread.interactionMode === "coordinator" &&
+        (thread.runtime?.status === "running" ||
+          thread.runtime?.status === "starting" ||
+          (thread.runningSubagentCount ?? 0) > 0)
+      ) {
+        activeCoordinatorCount += 1;
+      }
+      if (
+        thread.hasPendingApprovals ||
+        thread.hasPendingUserInput ||
+        thread.pendingSubagentRequest != null
+      ) {
+        needsYouCount += 1;
+      }
+      for (const pr of thread.pullRequests) {
+        if (pr.source === "stack-dismissed") continue;
+        if (pr.snapshot?.state === "open") {
+          seenPrKeys.add(`${pr.host}:${pr.repository}#${pr.number}`);
+        }
+      }
+    }
+
+    cards.push({
+      project,
+      pinned: Boolean(project.pinnedAt),
+      coordinatorThreads,
+      latestCoordinatorThread: coordinatorThreads[0] ?? null,
+      activeCoordinatorCount,
+      needsYouCount,
+      openPullRequestCount: seenPrKeys.size,
+      totalThreadCount: projectThreads.length,
+      trackedRepoCount: 1 + (project.trackedFolders?.length ?? 0),
+      lastActivityAt,
+    });
+  }
+
+  return cards;
+}
+
+/** Filters and sorts Projects (Beta) directory cards by query and chosen ordering. */
+export function filterAndSortCoordinatorProjects(
+  cards: ReadonlyArray<CoordinatorProjectCardSummary>,
+  query: string,
+  sort: CoordinatorProjectDirectorySort = "recent",
+): ReadonlyArray<CoordinatorProjectCardSummary> {
+  const normalized = query.trim().toLowerCase();
+  const filtered =
+    normalized.length === 0
+      ? cards
+      : cards.filter((card) => {
+          const haystacks = [
+            card.project.title,
+            card.project.workspaceRoot,
+            card.project.repositoryIdentity?.displayName,
+            card.latestCoordinatorThread?.title,
+            ...(card.project.trackedFolders ?? []).map((folder) => folder.name),
+          ];
+          return haystacks.some((value) => value?.toLowerCase().includes(normalized) === true);
+        });
+
+  return [...filtered].sort((left, right) => {
+    if (sort === "name") {
+      return left.project.title.localeCompare(right.project.title);
+    }
+    if (sort === "activity") {
+      const leftScore =
+        left.needsYouCount * 100 +
+        left.activeCoordinatorCount * 20 +
+        left.coordinatorThreads.length * 5 +
+        left.openPullRequestCount;
+      const rightScore =
+        right.needsYouCount * 100 +
+        right.activeCoordinatorCount * 20 +
+        right.coordinatorThreads.length * 5 +
+        right.openPullRequestCount;
+      if (rightScore !== leftScore) return rightScore - leftScore;
+    }
+    return parseTimestamp(right.lastActivityAt) - parseTimestamp(left.lastActivityAt);
+  });
 }

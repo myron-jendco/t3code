@@ -1,4 +1,4 @@
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
@@ -6,12 +6,17 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   classifyCoordinatorWorkerBucket,
+  classifyProjectContextEntries,
+  deriveCoordinatorArtifacts,
   deriveCoordinatorInboxDigest,
   deriveCoordinatorOverview,
+  deriveCoordinatorProjectDirectory,
   extractModelSelectionEffort,
+  filterAndSortCoordinatorProjects,
   filterCoordinatorOverviewRows,
   resolveCoordinatorWorkerPool,
 } from "./coordinatorOverview.ts";
+import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import type { ThreadSubagentOverviewRow } from "./threadSubagents.ts";
 
 function makeChildShell(
@@ -328,5 +333,136 @@ describe("coordinatorOverview", () => {
     });
     assert.equal(settledQuestion.bucket, "resolved");
     assert.equal(settledQuestion.attentionKind, null);
+  });
+
+  it("derives deduplicated artifacts from PRs and worker reports", () => {
+    const overview = deriveCoordinatorOverview({
+      parentThread: {
+        id: ThreadId.make("coord-art"),
+        title: "Repo Reviews",
+        branch: "main",
+        worktreePath: null,
+        pullRequests: [],
+      },
+      rows: [
+        makeRow("w-art", {
+          status: "completed",
+          subagent: {
+            title: "Speed up storefront search",
+            result:
+              "Eliminated duplicate Algolia calls and reduced search p95 from 310 ms to 66 ms.",
+          } as never,
+          childShell: makeChildShell("w-art", {
+            title: "Speed up storefront search",
+            pullRequests: [makePrLink(92, "merged")],
+          }),
+        }),
+      ],
+    });
+
+    const artifacts = deriveCoordinatorArtifacts({ overview, projection: null });
+    assert.equal(artifacts.length, 2);
+    assert.deepEqual(artifacts.map((item) => item.kind).toSorted(), ["pull_request", "report"]);
+  });
+
+  it("classifies project context entries into instruction files, folders, and files", () => {
+    const classified = classifyProjectContextEntries([
+      { path: "src", kind: "directory" },
+      { path: "CLAUDE.md", kind: "file" },
+      { path: "README.md", kind: "file" },
+      { path: "package.json", kind: "file" },
+      { path: "apps", kind: "directory" },
+    ]);
+    assert.deepEqual(
+      classified.instructionFiles.map((e) => e.path),
+      ["CLAUDE.md", "README.md"],
+    );
+    assert.deepEqual(
+      classified.directories.map((e) => e.path),
+      ["apps", "src"],
+    );
+    assert.deepEqual(
+      classified.files.map((e) => e.path),
+      ["package.json"],
+    );
+  });
+
+  it("derives, filters, and sorts the Projects (Beta) directory cards", () => {
+    const envId = EnvironmentId.make("local");
+    const makeProject = (
+      id: string,
+      title: string,
+      overrides: Partial<EnvironmentProject> = {},
+    ): EnvironmentProject =>
+      ({
+        environmentId: envId,
+        id: ProjectId.make(id),
+        title,
+        workspaceRoot: `/repos/${id}`,
+        repositoryIdentity: null,
+        defaultModelSelection: null,
+        scripts: [],
+        trackedFolders: [],
+        pinnedAt: null,
+        archivedAt: null,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-20T00:00:00.000Z",
+        deletedAt: null,
+        ...overrides,
+      }) as EnvironmentProject;
+
+    const makeThread = (
+      id: string,
+      projectId: string,
+      overrides: Partial<EnvironmentThreadShell> = {},
+    ): EnvironmentThreadShell =>
+      ({
+        environmentId: envId,
+        id: ThreadId.make(id),
+        projectId: ProjectId.make(projectId),
+        title: `Thread ${id}`,
+        interactionMode: "coordinator",
+        runtime: { status: "running" },
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+        pendingSubagentRequest: null,
+        runningSubagentCount: 2,
+        pullRequests: [makePrLink(418, "open")],
+        updatedAt: "2026-12-27T10:00:00.000Z",
+        archivedAt: null,
+        deletedAt: null,
+        ...overrides,
+      }) as unknown as EnvironmentThreadShell;
+
+    const cards = deriveCoordinatorProjectDirectory({
+      projects: [
+        makeProject("p-alpha", "Alpha Service", {
+          pinnedAt: "2026-12-25T00:00:00.000Z",
+          updatedAt: "2026-12-22T00:00:00.000Z",
+        }),
+        makeProject("p-beta", "Repo Reviews", {
+          updatedAt: "2026-12-26T00:00:00.000Z",
+        }),
+      ],
+      threads: [
+        makeThread("t-1", "p-beta", {
+          hasPendingUserInput: true,
+          updatedAt: "2026-12-27T12:00:00.000Z",
+        }),
+      ],
+    });
+
+    assert.equal(cards.length, 2);
+    const byName = filterAndSortCoordinatorProjects(cards, "", "name");
+    assert.equal(byName[0]?.project.title, "Alpha Service");
+    const byActivity = filterAndSortCoordinatorProjects(cards, "", "activity");
+    assert.equal(byActivity[0]?.project.title, "Repo Reviews");
+    assert.equal(byActivity[0]?.needsYouCount, 1);
+    assert.equal(byActivity[0]?.openPullRequestCount, 1);
+    assert.equal(byActivity[0]?.activeCoordinatorCount, 1);
+
+    const searchFiltered = filterAndSortCoordinatorProjects(cards, "reviews", "recent");
+    assert.equal(searchFiltered.length, 1);
+    assert.equal(searchFiltered[0]?.project.id, ProjectId.make("p-beta"));
   });
 });
