@@ -236,8 +236,12 @@ describe("T3 device instructions", () => {
     const systemPrompt = t3OrchestrationSystemPrompt(true, false, false, true);
     assert.isDefined(systemPrompt);
     assert.include(systemPrompt!, "## T3 Code interaction mode: Project coordinator");
+    assert.include(systemPrompt!, "Model Router (v2)");
+    assert.include(systemPrompt!, "gpt-6-luna");
+    assert.include(systemPrompt!, "gpt-6.2-sol");
     assert.include(systemPrompt!, "claude-sonnet-5-6");
     assert.include(systemPrompt!, "gpt-6.3-astra");
     assert.include(systemPrompt!, "gemini-helium");
+    assert.include(systemPrompt!, "Stop after three re-runs");
   });
 });

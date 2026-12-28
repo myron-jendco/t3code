@@ -50,37 +50,128 @@ export interface ModelRouterPlaybookProvider {
   readonly entries: ReadonlyArray<ModelRouterPlaybookEntry>;
 }
 
-/** Structured copy of the Model Router playbook used by Coordinator mode. */
+export interface ModelRouterAgnosticRow {
+  readonly row: number;
+  readonly work: string | Msg;
+  readonly modelId: string;
+  readonly displayName: string;
+  readonly driver: "claudeAgent" | "codex" | "antigravity" | "cross";
+  readonly startEffort: string;
+}
+
+/** Model Router v2 (2026-12-28) model-agnostic 9-row primary routing table. */
+export const MODEL_ROUTER_V2_ROWS: ReadonlyArray<ModelRouterAgnosticRow> = [
+  {
+    row: 1,
+    work: msg("Understand video or audio"),
+    modelId: "gemini-helium",
+    displayName: "Gemini Helium",
+    driver: "antigravity",
+    startEffort: "high",
+  },
+  {
+    row: 2,
+    work: msg("Independent review / second opinion (cross-provider)"),
+    modelId: "gpt-6.3-astra",
+    displayName: "Opus / Neon / Astra",
+    driver: "cross",
+    startEffort: "medium",
+  },
+  {
+    row: 3,
+    work: msg("Find files, search code, read & summarize logs"),
+    modelId: "gpt-6-luna",
+    displayName: "GPT-6 Luna",
+    driver: "codex",
+    startEffort: "high",
+  },
+  {
+    row: 4,
+    work: msg("Classify, tag, or extract at any volume"),
+    modelId: "gpt-6-luna",
+    displayName: "GPT-6 Luna",
+    driver: "codex",
+    startEffort: "low / high",
+  },
+  {
+    row: 5,
+    work: msg("Operate apps through the screen"),
+    modelId: "claude-sonnet-5-6",
+    displayName: "Sonnet 5.6",
+    driver: "claudeAgent",
+    startEffort: "medium",
+  },
+  {
+    row: 6,
+    work: msg("Finished office files (reports, spreadsheets, slides)"),
+    modelId: "gemini-helium",
+    displayName: "Gemini Helium",
+    driver: "antigravity",
+    startEffort: "high",
+  },
+  {
+    row: 7,
+    work: msg("Well-scoped code edit with an automatic check"),
+    modelId: "gpt-6.2-sol",
+    displayName: "GPT-6.2 Sol",
+    driver: "codex",
+    startEffort: "medium",
+  },
+  {
+    row: 8,
+    work: msg("Unchecked scoped edit, web app from spec, routine review, short research"),
+    modelId: "claude-sonnet-5-6",
+    displayName: "Sonnet 5.6",
+    driver: "claudeAgent",
+    startEffort: "medium",
+  },
+  {
+    row: 9,
+    work: msg("Features, unclear bugs, refactors, architecture, deep research, migrations"),
+    modelId: "claude-opus-5-6",
+    displayName: "Opus 5.6",
+    driver: "claudeAgent",
+    startEffort: "medium",
+  },
+];
+
+/** Structured copy of the Model Router v2 provider ladders used by Coordinator mode. */
 export const MODEL_ROUTER_PLAYBOOK: ReadonlyArray<ModelRouterPlaybookProvider> = [
   {
     driver: "claudeAgent",
     label: msg("Claude"),
     effortOption: "effort",
     ladder: "Haiku 5.5 -> Sonnet 5.6 -> Opus 5.6 -> Fable 5.2",
-    note: msg("Default provider. Never plan above high; step up a model at lower effort instead."),
+    note: msg(
+      "Rows 5, 8, and 9 by default (plus cross-family reviews of OpenAI). Never above high; Fable 5.2 is reserved for explicit requests or second-opinion escalation.",
+    ),
     entries: [
       {
         modelId: "claude-haiku-5-5",
         displayName: "Haiku 5.5",
         startEffort: "medium",
         escalateTo: "Sonnet 5.6",
-        summary: msg("File search, reading logs, summarizing, classification (read-only scouts)"),
+        summary: msg("Claude fallback for search, logs, and extraction (<=100K prompts)"),
         tier: "light",
       },
       {
         modelId: "claude-sonnet-5-6",
         displayName: "Sonnet 5.6",
         startEffort: "medium",
-        escalateTo: "high",
-        summary: msg("Well-scoped fixes, feature iteration, spec-driven coding, review, docs"),
+        escalateTo: "Opus 5.6",
+        summary: msg(
+          "Screen work, unchecked scoped edits, web apps from spec, short research, drafts",
+        ),
         tier: "scoped",
       },
       {
         modelId: "claude-opus-5-6",
         displayName: "Opus 5.6",
         startEffort: "medium",
-        escalateTo: "high",
-        summary: msg("General engineering, debugging, multi-PR work, migrations, vision loops"),
+        escalateTo: "GPT-6.3 Astra",
+        summary: msg(
+          "Features, unclear bugs, refactors, architecture, deep research, OpenAI review",
+        ),
         tier: "daily",
       },
       {
@@ -88,7 +179,7 @@ export const MODEL_ROUTER_PLAYBOOK: ReadonlyArray<ModelRouterPlaybookProvider> =
         displayName: "Fable 5.2",
         startEffort: "medium",
         escalateTo: "high",
-        summary: msg("Major refactors, architecture planning, deep research, long unattended runs"),
+        summary: msg("Excluded by default; used only when named or escalating Claude-only reviews"),
         tier: "hardest",
       },
     ],
@@ -97,41 +188,35 @@ export const MODEL_ROUTER_PLAYBOOK: ReadonlyArray<ModelRouterPlaybookProvider> =
     driver: "codex",
     label: msg("OpenAI"),
     effortOption: "reasoningEffort",
-    ladder: "GPT-6 Luna -> GPT-6.1 Terra -> GPT-6.2 Sol -> GPT-6.3 Astra",
+    ladder: "GPT-6 Luna -> GPT-6.2 Sol -> GPT-6.3 Astra",
     note: msg(
-      'Always pass serviceTier: "default" unless speed is requested. Great for second-opinion reviews and UI mockups.',
+      'Rows 2, 3, 4, and 7 by default. Always pass serviceTier: "default". Effort cap <= high (Astra xhigh only as final escalation). GPT-6.1 Terra excluded by default.',
     ),
     entries: [
       {
         modelId: "gpt-6-luna",
         displayName: "GPT-6 Luna",
-        startEffort: "low / high",
-        escalateTo: "xhigh",
-        summary: msg("Small clear edits, high-volume extraction, constrained follow-up triage"),
-        tier: "light",
-      },
-      {
-        modelId: "gpt-6.1-terra",
-        displayName: "GPT-6.1 Terra",
-        startEffort: "medium",
+        startEffort: "high / low",
         escalateTo: "GPT-6.2 Sol",
-        summary: msg("Visual charts, writing, computer use, verifiable focused fixes"),
-        tier: "scoped",
+        summary: msg("Default for file search, log reading, classification & extraction (<=272K)"),
+        tier: "light",
       },
       {
         modelId: "gpt-6.2-sol",
         displayName: "GPT-6.2 Sol",
         startEffort: "medium",
-        escalateTo: "xhigh",
-        summary: msg("Everyday coding, bug fixes, features, multistep test-and-revise work"),
-        tier: "daily",
+        escalateTo: "Opus 5.6",
+        summary: msg("Default for well-scoped code edits backed by a test, build, or script check"),
+        tier: "scoped",
       },
       {
         modelId: "gpt-6.3-astra",
         displayName: "GPT-6.3 Astra",
         startEffort: "medium",
-        escalateTo: "xhigh",
-        summary: msg("Cross-service debugging, UI from mockup, complex conflicting evidence"),
+        escalateTo: "high -> xhigh",
+        summary: msg(
+          "Cross-family independent review of Claude work and final escalation after Opus",
+        ),
         tier: "hardest",
       },
     ],
@@ -141,7 +226,9 @@ export const MODEL_ROUTER_PLAYBOOK: ReadonlyArray<ModelRouterPlaybookProvider> =
     label: msg("Gemini"),
     effortOption: "thought_level",
     ladder: "Helium -> 4 Neon -> 4 Carbon",
-    note: msg("Best for video/audio inputs and high-volume parallel subagents or test verifiers."),
+    note: msg(
+      "Rows 1 and 6 by default (plus 3rd-family reviews on Neon). Effort cap <= high; Carbon reserved for explicit asks or Neon review escalation.",
+    ),
     entries: [
       {
         modelId: "gemini-helium",
@@ -149,16 +236,18 @@ export const MODEL_ROUTER_PLAYBOOK: ReadonlyArray<ModelRouterPlaybookProvider> =
         startEffort: "high",
         escalateTo: "4 Neon",
         summary: msg(
-          "Parallel subagents, test runs, boilerplate, high-volume coding & computer use",
+          "Default for video/audio understanding and finished reports, spreadsheets, slides",
         ),
         tier: "scoped",
       },
       {
         modelId: "gemini-4-neon",
         displayName: "Gemini 4 Neon",
-        startEffort: "high",
-        escalateTo: "xhigh",
-        summary: msg("Complex software engineering, planning and verifying for Helium workers"),
+        startEffort: "medium",
+        escalateTo: "GPT-6.3 Astra",
+        summary: msg(
+          "Independent review when Claude & OpenAI co-authored; escalation after Helium",
+        ),
         tier: "daily",
       },
       {
@@ -166,7 +255,7 @@ export const MODEL_ROUTER_PLAYBOOK: ReadonlyArray<ModelRouterPlaybookProvider> =
         displayName: "Gemini 4 Carbon",
         startEffort: "medium",
         escalateTo: "high",
-        summary: msg("Hard architecture, race-condition root cause, security verification"),
+        summary: msg("Excluded by default; used only when named or escalating Neon reviews"),
         tier: "hardest",
       },
     ],

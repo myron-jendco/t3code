@@ -7,6 +7,7 @@ import {
   deriveCoordinatorOverview,
   filterCoordinatorOverviewRows,
   MODEL_ROUTER_PLAYBOOK,
+  MODEL_ROUTER_V2_ROWS,
   resolveCoordinatorWorkerPool,
   type CoordinatorArtifactItem,
   type CoordinatorOverviewRow,
@@ -824,22 +825,49 @@ function CoordinatorRoutingPlaybookTab(props: {
 
         <section className="flex flex-col gap-1.5">
           <h3 className="font-medium text-foreground text-xs">
-            <T>Orchestrator rules</T>
+            <T>Orchestrator rules (Model Router v2)</T>
           </h3>
           <ul className="flex flex-col gap-1 text-muted-foreground text-xs leading-relaxed">
             <li>
               <T>
-                All work runs through delegated subagents; the orchestrator only routes and
-                verifies.
+                Model-agnostic: picks the cheapest model from any provider expected to pass its
+                check.
               </T>
             </li>
             <li>
-              <T>Every dispatch sets explicit effort and uses standard pricing on Codex.</T>
+              <T>
+                Effort cap is high across all providers (Astra xhigh only on final escalation), with
+                standard pricing on Codex.
+              </T>
             </li>
             <li>
-              <T>Escalation order: add a check, raise effort one step, then step up a model.</T>
+              <T>
+                Escalation (max 3 re-runs): fix check/brief, raise effort, then step up cross-family
+                at medium.
+              </T>
             </li>
           </ul>
+        </section>
+
+        <section className="flex flex-col gap-2">
+          <h3 className="font-medium text-foreground text-xs">
+            <T>Model-agnostic routing table</T>
+          </h3>
+          <div className="divide-y divide-border/50 rounded-lg border border-border/60 bg-muted/15">
+            {MODEL_ROUTER_V2_ROWS.map((item) => (
+              <div key={item.row} className="flex flex-col gap-0.5 px-3 py-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-medium text-foreground text-xs">
+                    {`${item.row}. ${item.displayName}`}
+                  </span>
+                  <span className="shrink-0 font-mono text-2xs text-muted-foreground">
+                    {item.startEffort}
+                  </span>
+                </div>
+                <p className="text-2xs text-muted-foreground leading-snug">{m(item.work)}</p>
+              </div>
+            ))}
+          </div>
         </section>
 
         {MODEL_ROUTER_PLAYBOOK.map((provider) => {
