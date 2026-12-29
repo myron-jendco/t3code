@@ -384,18 +384,17 @@ function isPullRequestMergedOrClosed(link: ThreadPullRequestLink): boolean {
   return state === "merged" || state === "closed";
 }
 
-function isUnreadCompletedResult(
+function isSettledAfterLatestCompletion(
   shell: Pick<
     OrchestrationV2ThreadShell,
-    "lastVisitedAt" | "latestRunCompletedAt" | "lastResultAt" | "latestRunQuiet"
+    "settledOverride" | "settledAt" | "latestRunCompletedAt" | "lastResultAt" | "latestRunQuiet"
   > | null,
   rowCompletedAt: DateTime.Utc | null,
 ): boolean {
-  if (shell === null) return false;
+  if (shell === null || shell.settledOverride !== "settled") return false;
   const completedAt = latestResultCompletedAt(shell) ?? rowCompletedAt;
-  if (completedAt === null) return false;
-  if (shell.lastVisitedAt == null) return true;
-  return DateTime.toEpochMillis(completedAt) > DateTime.toEpochMillis(shell.lastVisitedAt);
+  if (shell.settledAt == null || completedAt === null) return true;
+  return DateTime.toEpochMillis(shell.settledAt) >= DateTime.toEpochMillis(completedAt);
 }
 
 const EXPLICIT_USER_DECISION_PATTERNS: ReadonlyArray<RegExp> = [
@@ -439,7 +438,7 @@ export function classifyCoordinatorWorkerBucket(input: {
   readonly attentionKind: "approval" | "user_input" | null;
   readonly primaryPullRequest: ThreadPullRequestLink | null;
 } {
-  const { row, parentThread } = input;
+  const { row } = input;
   const { childShell, status, active, rawSubagent } = row;
   const rawAttentionKind = childShell === null ? null : subagentRequest(childShell);
   const hasPendingCoordinatorQuestion =
@@ -492,27 +491,12 @@ export function classifyCoordinatorWorkerBucket(input: {
   if (status === "failed") {
     return { bucket: "ready_for_review", attentionKind: null, primaryPullRequest };
   }
-  if (
-    (status === "completed" || status === "idle") &&
-    isUnreadCompletedResult(childShell, row.completedAt)
-  ) {
-    return { bucket: "ready_for_review", attentionKind: null, primaryPullRequest };
-  }
-  if (childShell?.settledOverride === "settled") {
+  if (isSettledAfterLatestCompletion(childShell, row.completedAt)) {
     return { bucket: "resolved", attentionKind: null, primaryPullRequest };
   }
-  // Unsettled top-level / launched project threads stay in Ready for review even after being opened,
-  // until the user explicitly resolves (settles) or archives them.
-  const isUnsettledProjectThread =
-    childShell !== null && childShell.lineage.relationshipToParent !== "subagent";
-  if ((status === "completed" || status === "idle") && isUnsettledProjectThread) {
-    return { bucket: "ready_for_review", attentionKind: null, primaryPullRequest };
-  }
-  const hasDistinctBranchOrWorktree =
-    childShell !== null &&
-    ((childShell.branch !== null && childShell.branch !== parentThread?.branch) ||
-      (childShell.worktreePath !== null && childShell.worktreePath !== parentThread?.worktreePath));
-  if ((status === "completed" || status === "idle") && hasDistinctBranchOrWorktree) {
+  // Completed/idle Coordinator workers and project threads stay in Ready for review even after
+  // opening them and returning Back, until the user explicitly resolves (settles) or archives them.
+  if (status === "completed" || status === "idle") {
     return { bucket: "ready_for_review", attentionKind: null, primaryPullRequest };
   }
   return { bucket: "resolved", attentionKind: null, primaryPullRequest };

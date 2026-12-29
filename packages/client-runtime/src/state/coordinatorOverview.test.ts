@@ -188,7 +188,12 @@ describe("coordinatorOverview", () => {
 
     const resolvedScout = makeRow("w6", {
       status: "completed",
-      childShell: makeChildShell("w6", { branch: "main" }),
+      childShell: makeChildShell("w6", {
+        branch: "main",
+        settledOverride: "settled",
+        settledAt: DateTime.makeUnsafe("2026-12-29T00:16:00.000Z"),
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-12-29T00:15:00.000Z"),
+      }),
     });
     assert.equal(
       classifyCoordinatorWorkerBucket({ row: resolvedScout, parentThread: parent }).bucket,
@@ -208,31 +213,35 @@ describe("coordinatorOverview", () => {
       "ready_for_review",
     );
 
-    const unreadAutoSettledAudit = makeRow("w8", {
+    const completedAfterEarlierSettle = makeRow("w8", {
       status: "completed",
       childShell: makeChildShell("w8", {
         branch: "main",
         settledOverride: "settled",
+        settledAt: DateTime.makeUnsafe("2026-12-29T00:24:00.000Z"),
         lastVisitedAt: DateTime.makeUnsafe("2026-12-29T00:24:00.000Z"),
         latestRunCompletedAt: DateTime.makeUnsafe("2026-12-29T00:34:00.000Z"),
       }),
     });
     assert.equal(
-      classifyCoordinatorWorkerBucket({ row: unreadAutoSettledAudit, parentThread: parent }).bucket,
+      classifyCoordinatorWorkerBucket({ row: completedAfterEarlierSettle, parentThread: parent })
+        .bucket,
       "ready_for_review",
     );
 
-    const visitedReport = makeRow("w9", {
+    // Visiting a completed worker and pressing Back must keep it in ready_for_review until explicitly resolved.
+    const visitedUnsettledWorker = makeRow("w9", {
       status: "completed",
       childShell: makeChildShell("w9", {
         branch: "main",
+        settledOverride: null,
         lastVisitedAt: DateTime.makeUnsafe("2026-12-29T00:35:00.000Z"),
         latestRunCompletedAt: DateTime.makeUnsafe("2026-12-29T00:34:00.000Z"),
       }),
     });
     assert.equal(
-      classifyCoordinatorWorkerBucket({ row: visitedReport, parentThread: parent }).bucket,
-      "resolved",
+      classifyCoordinatorWorkerBucket({ row: visitedUnsettledWorker, parentThread: parent }).bucket,
+      "ready_for_review",
     );
 
     const visitedUnsettledProjectThread = makeRow("mcp:uiux", {

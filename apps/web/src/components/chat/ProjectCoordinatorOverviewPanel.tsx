@@ -53,6 +53,7 @@ import {
   ListChecksIcon,
   PinIcon,
   PinOffIcon,
+  RotateCcwIcon,
   RouteIcon,
   SearchIcon,
   SquareIcon,
@@ -277,6 +278,7 @@ function CoordinatorWorkerRow(props: {
   readonly onOpenSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
   readonly onOpenInMain: (threadId: ThreadId) => void;
   readonly onResolve: (threadId: ThreadId) => void;
+  readonly onReopen: (threadId: ThreadId) => void;
   readonly onTogglePin: (threadId: ThreadId, currentlyPinned: boolean) => void;
   readonly onStopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
 }) {
@@ -372,6 +374,15 @@ function CoordinatorWorkerRow(props: {
     props.canOperate &&
     ((entry.bucket === "ready_for_review" && primaryPullRequest?.snapshot?.state !== "open") ||
       (entry.bucket === "waiting_on_you" && childShell?.pendingRuntimeRequest === null));
+  const canReopen =
+    childThreadId !== null &&
+    props.canOperate &&
+    entry.bucket === "resolved" &&
+    childShell !== null &&
+    childShell.archivedAt === null &&
+    childShell.settledOverride === "settled" &&
+    primaryPullRequest?.snapshot?.state !== "merged" &&
+    primaryPullRequest?.snapshot?.state !== "closed";
   const hasActions = stopTarget !== null || childThreadId !== null;
   const updatedIso = !active && row.updatedAt ? DateTime.formatIso(row.updatedAt) : null;
 
@@ -600,6 +611,11 @@ function CoordinatorWorkerRow(props: {
           {canResolve && childThreadId !== null ? (
             <WorkerRowAction label={gt`Resolve`} onClick={() => props.onResolve(childThreadId)}>
               <CheckIcon aria-hidden className="size-3.5 text-success" />
+            </WorkerRowAction>
+          ) : null}
+          {canReopen && childThreadId !== null ? (
+            <WorkerRowAction label={gt`Reopen`} onClick={() => props.onReopen(childThreadId)}>
+              <RotateCcwIcon aria-hidden className="size-3.5" />
             </WorkerRowAction>
           ) : null}
           {childThreadId !== null && props.canOperate ? (
@@ -1000,6 +1016,9 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
   const settleThreadCommand = useOrchestrationCommand(threadEnvironment.settle, {
     reportFailure: false,
   });
+  const unsettleThreadCommand = useOrchestrationCommand(threadEnvironment.unsettle, {
+    reportFailure: false,
+  });
   const pinThreadCommand = useOrchestrationCommand(threadEnvironment.pin, {
     reportFailure: false,
   });
@@ -1147,6 +1166,19 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
       toastManager.add({
         type: "error",
         title: gt`Failed to settle thread`,
+      });
+    }
+  };
+
+  const reopenWorker = async (targetThreadId: ThreadId) => {
+    const result = await unsettleThreadCommand({
+      environmentId,
+      input: { threadId: targetThreadId, reason: "user" },
+    });
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Failed to un-settle thread`,
       });
     }
   };
@@ -1509,6 +1541,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
                                 onOpenSideThread={openSide}
                                 onOpenInMain={openInMain}
                                 onResolve={(id) => void resolveWorker(id)}
+                                onReopen={(id) => void reopenWorker(id)}
                                 onTogglePin={(id, pinnedNow) => void togglePinWorker(id, pinnedNow)}
                                 onStopTarget={(key, target) => void stopTarget(key, target)}
                               />
@@ -1566,6 +1599,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
                                   onOpenSideThread={openSide}
                                   onOpenInMain={openInMain}
                                   onResolve={(id) => void resolveWorker(id)}
+                                  onReopen={(id) => void reopenWorker(id)}
                                   onTogglePin={(id, pinnedNow) =>
                                     void togglePinWorker(id, pinnedNow)
                                   }

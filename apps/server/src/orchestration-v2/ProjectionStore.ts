@@ -13978,8 +13978,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 -- A pinned or long-lived parent may never settle, so a child also settles once
                 -- its own run has ended and its parent holds every result it produced. A
                 -- provider-native child has no run of its own; its task record carries its state.
+                -- Direct workers of an active Project Coordinator stay unsettled so opening them
+                -- and returning Back never drops them into Resolved before the user explicitly
+                -- resolves them.
                 OR (
-                  (
+                  NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_threads parent
+                    WHERE parent.thread_id = ${indexedField("$.lineage.parentThreadId")}
+                      AND parent.deleted_at IS NULL
+                      AND parent.archived_at IS NULL
+                      AND parent.interaction_mode = 'coordinator'
+                      AND json_extract(parent.payload_json, '$.settledOverride') IS NOT 'settled'
+                  )
+                  AND (
                     r.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
                     OR (
                       r.run_id IS NULL

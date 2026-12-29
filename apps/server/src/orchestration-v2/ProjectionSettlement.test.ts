@@ -786,6 +786,102 @@ it.effect("sql: a finished subagent waits for its active parent to hold the resu
   }).pipe(Effect.provide(layerSql)),
 );
 
+it.effect(
+  "sql: direct subagent of an active coordinator is not auto-settled while grandchildren still can be",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const coordinator = yield* createThread("coordinator-parent", {
+        interactionMode: "coordinator",
+      });
+      const worker = yield* createThread("coordinator-worker", {
+        lineage: {
+          parentThreadId: coordinator,
+          relationshipToParent: "subagent",
+          rootThreadId: coordinator,
+        },
+      });
+      const grandchild = yield* createThread("coordinator-grandchild", {
+        lineage: {
+          parentThreadId: worker,
+          relationshipToParent: "subagent",
+          rootThreadId: coordinator,
+        },
+      });
+      const ids = () =>
+        store.getSettlementCandidates().pipe(Effect.map((rows) => rows.map((row) => row.id)));
+
+      yield* createRun(worker, "completed");
+      yield* createRun(grandchild, "completed");
+      yield* store.apply({
+        id: EventId.make("event:settlement:coordinator-worker:delivered"),
+        type: "subagent.updated",
+        threadId: coordinator,
+        nodeId: NodeId.make("node:coordinator-worker-task"),
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: NodeId.make("node:coordinator-worker-task"),
+          threadId: coordinator,
+          runId: null,
+          parentNodeId: NodeId.make("node:coordinator-root"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId,
+          providerThreadId: null,
+          childThreadId: worker,
+          nativeTaskRef: null,
+          prompt: "Audit slop",
+          title: null,
+          model: null,
+          completionDelivery: { state: "delivered", observedByRunId: null },
+          status: "completed",
+          result: "Audit complete",
+          startedAt: old,
+          completedAt: old,
+          updatedAt: now,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("event:settlement:coordinator-grandchild:delivered"),
+        type: "subagent.updated",
+        threadId: worker,
+        nodeId: NodeId.make("node:coordinator-grandchild-task"),
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: NodeId.make("node:coordinator-grandchild-task"),
+          threadId: worker,
+          runId: null,
+          parentNodeId: NodeId.make("node:coordinator-worker-root"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId,
+          providerThreadId: null,
+          childThreadId: grandchild,
+          nativeTaskRef: null,
+          prompt: "Count lines",
+          title: null,
+          model: null,
+          completionDelivery: { state: "delivered", observedByRunId: null },
+          status: "completed",
+          result: "Done",
+          startedAt: old,
+          completedAt: old,
+          updatedAt: now,
+        },
+      });
+
+      const candidates = new Set(yield* ids());
+      assert.isFalse(candidates.has(worker));
+      assert.isTrue(candidates.has(grandchild));
+    }).pipe(Effect.provide(layerSql)),
+);
+
 it.effect("sql: a native subagent that went idle after reporting back can settle", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
