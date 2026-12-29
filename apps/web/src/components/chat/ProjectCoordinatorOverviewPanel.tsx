@@ -30,10 +30,11 @@ import {
 import { promptTitle } from "@t3tools/client-runtime/state/subagentRuntime";
 import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thread-subagents";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { CoordinatorCustomView } from "@t3tools/contracts/settings";
 import {
   HTML_RENDER_FULLSCREEN_PARAM,
   HTML_RENDER_SELECTION_PARAM,
@@ -66,6 +67,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  PlusIcon,
   RotateCcwIcon,
   RouteIcon,
   SearchIcon,
@@ -82,7 +84,7 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { openSideThread } from "~/lib/sideChatPane";
-import { cn } from "~/lib/utils";
+import { cn, newMessageId } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -100,6 +102,7 @@ import {
 } from "~/state/entities";
 import { useEnvironmentProvidersIgnoringCheckedAt } from "~/state/environments";
 import { orchestrationEnvironment } from "~/state/orchestration";
+import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment, threadFamilies } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -119,7 +122,9 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { AgentElapsed } from "./AgentElapsed";
 import { CoordinatorContextPanel } from "./CoordinatorContextPanel";
+import { CoordinatorAddViewDialog, CoordinatorCustomViewPanel } from "./CoordinatorCustomViewPanel";
 import { CoordinatorIssuesSection } from "./CoordinatorIssuesSection";
+import { CoordinatorRemotePoolSection } from "./CoordinatorRemotePoolSection";
 import { CoordinatorRoutingPolicyEditor } from "./CoordinatorRoutingPolicyEditor";
 import { CoordinatorSchedulesTab } from "./CoordinatorSchedulesTab";
 import { CoordinatorSessionImportDialog } from "./CoordinatorSessionImportDialog";
@@ -134,7 +139,13 @@ import {
 } from "./threadSubagentsPanel.logic";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 
-type OverviewTab = "threads" | "context" | "pull-requests" | "schedules" | "routing";
+type OverviewTab =
+  | "threads"
+  | "context"
+  | "pull-requests"
+  | "schedules"
+  | "routing"
+  | `custom:${string}`;
 
 function nonEmptyTitle(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
@@ -1041,6 +1052,11 @@ function CoordinatorRoutingPlaybookTab(props: {
           providers={props.providers}
         />
 
+        <CoordinatorRemotePoolSection
+          environmentId={props.environmentId}
+          projectId={props.projectId}
+        />
+
         <section className="flex flex-col gap-1.5">
           <h3 className="font-medium text-foreground text-xs">
             <T>Orchestrator rules (Model Router v2)</T>
@@ -1175,10 +1191,17 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
     reportFailure: false,
   });
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const updateServerSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+  });
+  const startTurnCommand = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
   );
   const [activeTab, setActiveTab] = useState<OverviewTab>("threads");
+  const [addViewDialogOpen, setAddViewDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [threadsFilter, setThreadsFilter] = useState<CoordinatorThreadsFilter>("all");
   const [stoppingId, setStoppingId] = useState<string | null>(null);
@@ -1250,6 +1273,72 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
       ? (projectsById.get(currentThread.projectId) ?? null)
       : null;
   const currentWorkspaceCwd = currentThread?.worktreePath ?? currentProject?.workspaceRoot ?? null;
+  const currentProjectOverride =
+    currentProject !== null
+      ? serverSettings?.projectSettingsOverrides[currentProject.id]
+      : undefined;
+  const customViews: ReadonlyArray<CoordinatorCustomView> =
+    currentProjectOverride?.coordinatorCustomViews ?? [];
+  const activeCustomView = activeTab.startsWith("custom:")
+    ? (customViews.find((view) => `custom:${view.id}` === activeTab) ?? null)
+    : null;
+
+  const saveCustomViews = async (nextViews: ReadonlyArray<CoordinatorCustomView>) => {
+    if (!currentProject || !canWriteSettings) return;
+    await updateServerSettings({
+      environmentId,
+      input: {
+        patch: {
+          projectSettingsOverrides: {
+            [currentProject.id]: {
+              ...currentProjectOverride,
+              coordinatorCustomViews: nextViews,
+            },
+          },
+        },
+      },
+    });
+  };
+
+  const handleAddCustomView = (view: CoordinatorCustomView) => {
+    const next = [...customViews, view].slice(0, 12);
+    void saveCustomViews(next);
+    setActiveTab(`custom:${view.id}`);
+  };
+
+  const handleRemoveCustomView = (viewId: string) => {
+    const next = customViews.filter((view) => view.id !== viewId);
+    void saveCustomViews(next);
+    if (activeTab === `custom:${viewId}`) {
+      setActiveTab("threads");
+    }
+  };
+
+  const sendCoordinatorPrompt = async (prompt: string) => {
+    if (!canOperate || !currentShell) return;
+    const result = await startTurnCommand({
+      environmentId,
+      input: {
+        threadId,
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text: prompt,
+          attachments: [],
+        },
+        modelSelection: currentShell.source.modelSelection,
+        runtimeMode: currentShell.source.runtimeMode,
+        interactionMode: "coordinator",
+        createdAt: new Date().toISOString(),
+      },
+    });
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not send message to Coordinator`,
+      });
+    }
+  };
 
   const openArtifact = (artifact: CoordinatorArtifactItem) => {
     if (artifact.htmlRender) {
@@ -1509,13 +1598,62 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
               );
             })}
           </div>
+
+          {currentProject && (customViews.length > 0 || canWriteSettings) ? (
+            <div className="flex flex-wrap items-center gap-1">
+              {customViews.map((view) => {
+                const tabId: OverviewTab = `custom:${view.id}`;
+                const selected = activeTab === tabId;
+                return (
+                  <button
+                    key={view.id}
+                    type="button"
+                    onClick={() => setActiveTab(tabId)}
+                    className={cn(
+                      "inline-flex h-5.5 max-w-36 cursor-pointer items-center gap-1 rounded-md border px-2 text-2xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      selected
+                        ? "border-primary/50 bg-primary/10 text-foreground"
+                        : "border-border/60 bg-muted/30 text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <span className="truncate">{view.title}</span>
+                  </button>
+                );
+              })}
+              {canWriteSettings && customViews.length < 12 ? (
+                <button
+                  type="button"
+                  data-coordinator-add-view=""
+                  onClick={() => setAddViewDialogOpen(true)}
+                  className="inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-md border border-dashed border-border/70 px-2 text-2xs text-muted-foreground transition-colors hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <PlusIcon aria-hidden className="size-3" />
+                  <T>Add view</T>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
-        {activeTab === "context" ? (
+        {activeCustomView ? (
+          <CoordinatorCustomViewPanel
+            view={activeCustomView}
+            threadRef={threadRef}
+            project={currentProject}
+            cwd={currentWorkspaceCwd}
+            rows={coordinatorOverview.rows}
+            onOpenThread={(childThreadId) => openSide(childThreadId, "primary")}
+            onSendCoordinatorPrompt={canOperate ? sendCoordinatorPrompt : undefined}
+            onRemoveView={
+              canWriteSettings ? () => handleRemoveCustomView(activeCustomView.id) : undefined
+            }
+          />
+        ) : activeTab === "context" ? (
           <CoordinatorContextPanel
             threadRef={threadRef}
             project={currentProject}
             cwd={currentWorkspaceCwd}
+            onSendCoordinatorPrompt={canOperate ? sendCoordinatorPrompt : undefined}
           />
         ) : activeTab === "pull-requests" ? (
           <CoordinatorPullRequestsList
@@ -1942,6 +2080,11 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
           onOpenChange={setImportDialogOpen}
           environmentId={environmentId}
           project={currentProject}
+        />
+        <CoordinatorAddViewDialog
+          open={addViewDialogOpen}
+          onOpenChange={setAddViewDialogOpen}
+          onAddView={handleAddCustomView}
         />
       </div>
     </TooltipProvider>

@@ -474,6 +474,29 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
   t3_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
   t3_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
+  t3_project_memory_list: tool(["List", "Listing", "Listed", "project memory"], "project-list"),
+  t3_project_memory_read: tool(["Read", "Reading", "Read", "project memory"], "project-read"),
+  t3_project_memory_write: tool(["Save", "Saving", "Saved", "project memory"], "project-update"),
+  t3_project_memory_delete: tool(
+    ["Delete", "Deleting", "Deleted", "project memory"],
+    "project-delete",
+  ),
+  t3_project_knowledge_list: tool(
+    ["List", "Listing", "Listed", "knowledge vault files"],
+    "project-list",
+  ),
+  t3_project_knowledge_search: tool(
+    ["Search", "Searching", "Searched", "the knowledge vault"],
+    "thread-search",
+  ),
+  t3_project_inbox_list: tool(
+    ["Check", "Checking", "Checked", "cross-project inbox"],
+    "project-list",
+  ),
+  t3_project_message_send: tool(
+    ["Send", "Sending", "Sent", "a cross-project message"],
+    "send-to-user",
+  ),
   t3_attachment_prepare_upload: tool(
     ["Prepare", "Preparing", "Prepared", "an attachment upload"],
     "attachment-prepare",

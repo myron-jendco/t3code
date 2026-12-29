@@ -217,13 +217,19 @@ function isT3RuntimeBlock(text: string): boolean {
     "</coordinator_workstream_delegation>",
   );
   if (afterDelegation === null) return false;
-  return (
-    skipSection(
-      afterDelegation,
-      "<coordinator_project_policy>",
-      "</coordinator_project_policy>",
-    ) === ""
+  const afterPolicy = skipSection(
+    afterDelegation,
+    "<coordinator_project_policy>",
+    "</coordinator_project_policy>",
   );
+  if (afterPolicy === null) return false;
+  const afterMemory = skipSection(
+    afterPolicy,
+    "<coordinator_project_memory>",
+    "</coordinator_project_memory>",
+  );
+  if (afterMemory === null) return false;
+  return skipSection(afterMemory, "<coordinator_remote_pool>", "</coordinator_remote_pool>") === "";
 }
 
 /** The request in T3's request-first envelope; the last close wins because a request can quote an envelope. */

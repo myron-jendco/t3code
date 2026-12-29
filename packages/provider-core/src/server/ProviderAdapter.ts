@@ -88,6 +88,10 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   coordinatorWorkstreamChild: Schema.optional(Schema.Boolean),
   /** Per-project Coordinator Model Router overrides and guardrails. */
   coordinatorRoutingPolicy: Schema.optional(CoordinatorRoutingPolicy),
+  /** Provider-agnostic persistent project memory digest loaded from .t3/memory/. */
+  coordinatorProjectMemory: Schema.optional(Schema.String),
+  /** Multi-machine remote worker pool summary and routing preference for linked environments. */
+  coordinatorRemotePoolSummary: Schema.optional(Schema.String),
   /**
    * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
    * login Settings chose for its repository. Secret until the adapter hands them to a process.

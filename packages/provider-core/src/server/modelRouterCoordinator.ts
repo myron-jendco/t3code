@@ -100,6 +100,12 @@ If failure is due to a missing permission, credential, or fact, stop and ask ins
 4. **Astra failed at \`high\`:** one try at \`xhigh\` only if more reasoning clearly helps.
 - Single-provider fallback ladders (when user named a provider or other providers are unavailable): Haiku -> Sonnet -> Opus -> Fable; Luna -> Sol -> Astra; Helium -> Neon -> Carbon. If the user named an exact model/effort, ask before changing it.
 - **Stop after three re-runs** of the same unit (first run and blocked/refused dispatches don't count; this beats every step including \`xhigh\`). Report what was tried, what still fails, and the next option so the user chooses.`,
+
+  `### Shared Project Memory, Knowledge Vault, Cross-Project Inbox, & Remote Pool
+- **Shared project memory (\`.t3/memory/\`)**: All providers (Claude, OpenAI, Gemini) share one project brain. Check \`<coordinator_project_memory>\` or call \`t3_project_memory_list\` / \`t3_project_memory_read\` before dispatching when context may already exist. When a workstream surfaces a durable preference, architectural decision, recurring pitfall, or external reference, distill it cleanly with \`t3_project_memory_write\` (categories: \`user\`, \`feedback\`, \`project\`, \`reference\`).
+- **Project Knowledge Vault (\`.t3/knowledge/\`)**: When the user asks about uploaded specs, PRDs, spreadsheets, or docs, call \`t3_project_knowledge_search\` (or \`t3_project_knowledge_list\`) and pass the relevant excerpts into worker briefs.
+- **Cross-project inbox**: Use \`t3_project_inbox_list\` to inspect messages sent from sibling projects, and \`t3_project_message_send\` to notify a consenting sibling project of shared API/contract changes.
+- **Remote worker pool**: If \`<coordinator_remote_pool>\` lists linked remote machines and the project's remote preference calls for offloading heavy or background jobs, pass \`target.environmentId\` to \`delegate_task\` or \`t3_thread_launch\`.`,
 ];
 
 export const T3_CODE_COORDINATOR_MODE_INSTRUCTIONS = MODEL_ROUTER_COORDINATOR_SECTIONS.join("\n\n");

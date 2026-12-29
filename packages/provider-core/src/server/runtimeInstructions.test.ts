@@ -169,4 +169,28 @@ describe("buildRuntimeInstructions", () => {
     const block = prompt.slice(prompt.indexOf("<coordinator_project_policy>"));
     assert.isBelow(new TextEncoder().encode(block).length, 4000);
   });
+
+  it("emits shared project memory and remote worker pool summaries within the Codex byte cap", () => {
+    const base = { runtimeMode: "full-access", interactionMode: "coordinator" } as const;
+    const prompt = buildRuntimeInstructions({
+      harness: "Codex",
+      pullRequestLinking: false,
+      runtimePolicy: {
+        ...base,
+        cwd: "/work/app",
+        coordinatorProjectMemory: "Topics:\n- [project/auth] Always validate bearer tokens",
+        coordinatorRemotePoolSummary:
+          "Remote worker routing preference: heavy_to_remote\nLinked remote machines: Buildbox (environmentId: env-vps)",
+      },
+    });
+    assert.include(prompt, "<coordinator_project_memory>");
+    assert.include(prompt, "Always validate bearer tokens");
+    assert.include(prompt, "</coordinator_project_memory>");
+    assert.include(prompt, "<coordinator_remote_pool>");
+    assert.include(prompt, "heavy_to_remote");
+    assert.include(prompt, "Buildbox (environmentId: env-vps)");
+    assert.include(prompt, "</coordinator_remote_pool>");
+    const block = prompt.slice(prompt.indexOf("<coordinator_project_memory>"));
+    assert.isBelow(new TextEncoder().encode(block).length, 4000);
+  });
 });

@@ -26,6 +26,9 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ProjectInboxStore from "../../../workspace/ProjectInboxStore.ts";
+import * as ProjectKnowledgeSearch from "../../../workspace/ProjectKnowledgeSearch.ts";
+import * as ProjectMemoryStore from "../../../workspace/ProjectMemoryStore.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -963,5 +966,341 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       }),
     // An existing destination is never adopted.
     { linkedCallers: "allowed" },
+  ),
+  t3_project_memory_list: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const caller = yield* readCaller();
+      const targetProjectId = yield* resolveProjectId(caller, input.projectId);
+      const projects = yield* Project.ProjectService;
+      const project = yield* projects.getById(targetProjectId).pipe(
+        Effect.mapError(projectFailure),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "The project was not found.",
+                }),
+              ),
+            onSome: Effect.succeed,
+          }),
+        ),
+      );
+      const listed = yield* ProjectMemoryStore.listProjectMemoryEntries(project.workspaceRoot);
+      const entries =
+        input.category === undefined
+          ? listed.entries
+          : listed.entries.filter((entry) => entry.category === input.category);
+      return {
+        projectId: project.id,
+        indexPath: listed.indexPath,
+        hasIndex: listed.hasIndex,
+        entries,
+      };
+    }),
+  ),
+  t3_project_memory_read: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const caller = yield* readCaller();
+      const targetProjectId = yield* resolveProjectId(caller, input.projectId);
+      const projects = yield* Project.ProjectService;
+      const project = yield* projects.getById(targetProjectId).pipe(
+        Effect.mapError(projectFailure),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "The project was not found.",
+                }),
+              ),
+            onSome: Effect.succeed,
+          }),
+        ),
+      );
+      const entry =
+        input.category !== undefined && input.slug !== undefined
+          ? yield* ProjectMemoryStore.readProjectMemoryEntry(project.workspaceRoot, {
+              kind: "topic",
+              category: input.category,
+              slug: input.slug,
+            })
+          : yield* ProjectMemoryStore.readProjectMemoryEntry(project.workspaceRoot, {
+              kind: "index",
+            });
+      if (entry === null) {
+        return {
+          projectId: project.id,
+          found: false,
+          relativePath: null,
+          title: null,
+          category: null,
+          slug: null,
+          updatedAt: null,
+          content: null,
+        };
+      }
+      return {
+        projectId: project.id,
+        found: true,
+        relativePath: entry.relativePath,
+        title: entry.title,
+        category: entry.category,
+        slug: entry.slug,
+        updatedAt: entry.updatedAt,
+        content: entry.content,
+      };
+    }),
+  ),
+  t3_project_memory_write: McpToolAccess.writesEnvironment((input) =>
+    Effect.gen(function* () {
+      const caller = yield* readCaller();
+      const targetProjectId = yield* resolveProjectId(caller, input.projectId);
+      const projects = yield* Project.ProjectService;
+      const project = yield* projects.getById(targetProjectId).pipe(
+        Effect.mapError(projectFailure),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "The project was not found.",
+                }),
+              ),
+            onSome: Effect.succeed,
+          }),
+        ),
+      );
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const entry = yield* ProjectMemoryStore.writeProjectMemoryEntry(project.workspaceRoot, {
+        category: input.category,
+        slug: input.slug,
+        title: input.title,
+        content: input.content,
+        updatedAt: now,
+        sourceThreadId: caller.caller?.id ?? null,
+      }).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("Failed to write project memory entry", { error }),
+        ),
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: typeof error === "string" ? error : "Failed to write project memory entry.",
+            }),
+        ),
+      );
+      return {
+        projectId: project.id,
+        entry,
+      };
+    }),
+  ),
+  t3_project_memory_delete: McpToolAccess.writesEnvironment((input) =>
+    Effect.gen(function* () {
+      const caller = yield* readCaller();
+      const targetProjectId = yield* resolveProjectId(caller, input.projectId);
+      const projects = yield* Project.ProjectService;
+      const project = yield* projects.getById(targetProjectId).pipe(
+        Effect.mapError(projectFailure),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "The project was not found.",
+                }),
+              ),
+            onSome: Effect.succeed,
+          }),
+        ),
+      );
+      const deleted = yield* ProjectMemoryStore.deleteProjectMemoryEntry(
+        project.workspaceRoot,
+        input.category,
+        input.slug,
+      );
+      return {
+        projectId: project.id,
+        deleted,
+      };
+    }),
+  ),
+  t3_project_knowledge_list: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const caller = yield* readCaller();
+      const targetProjectId = yield* resolveProjectId(caller, input.projectId);
+      const projects = yield* Project.ProjectService;
+      const project = yield* projects.getById(targetProjectId).pipe(
+        Effect.mapError(projectFailure),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "The project was not found.",
+                }),
+              ),
+            onSome: Effect.succeed,
+          }),
+        ),
+      );
+      const listed = yield* ProjectKnowledgeSearch.listProjectKnowledgeFiles(project.workspaceRoot);
+      return {
+        projectId: project.id,
+        ...listed,
+      };
+    }),
+  ),
+  t3_project_knowledge_search: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const caller = yield* readCaller();
+      const targetProjectId = yield* resolveProjectId(caller, input.projectId);
+      const projects = yield* Project.ProjectService;
+      const settingsService = yield* ServerSettings.ServerSettingsService;
+      const [project, settings] = yield* Effect.all([
+        projects.getById(targetProjectId).pipe(
+          Effect.mapError(projectFailure),
+          Effect.flatMap(
+            Option.match({
+              onNone: () =>
+                Effect.fail(
+                  new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: "The project was not found.",
+                  }),
+                ),
+              onSome: Effect.succeed,
+            }),
+          ),
+        ),
+        settingsService.getSettings.pipe(Effect.orElseSucceed(() => null)),
+      ]);
+      const pinned =
+        settings?.projectSettingsOverrides[project.id]?.coordinatorPinnedContextFiles ?? [];
+      const result = yield* ProjectKnowledgeSearch.searchProjectKnowledge(
+        project.workspaceRoot,
+        input.query,
+        {
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
+          extraRelativePaths: pinned,
+        },
+      );
+      return {
+        projectId: project.id,
+        ...result,
+      };
+    }),
+  ),
+  t3_project_inbox_list: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const caller = yield* readCaller();
+      const targetProjectId = yield* resolveProjectId(caller, input.projectId);
+      const projects = yield* Project.ProjectService;
+      const project = yield* projects.getById(targetProjectId).pipe(
+        Effect.mapError(projectFailure),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "The project was not found.",
+                }),
+              ),
+            onSome: Effect.succeed,
+          }),
+        ),
+      );
+      const messages = yield* ProjectInboxStore.listProjectInboxMessages(
+        project.workspaceRoot,
+        input.limit ?? 25,
+      );
+      return {
+        projectId: project.id,
+        messages,
+      };
+    }),
+  ),
+  t3_project_message_send: McpToolAccess.writesEnvironment((input) =>
+    Effect.gen(function* () {
+      const caller = yield* readCaller();
+      const projects = yield* Project.ProjectService;
+      const settingsService = yield* ServerSettings.ServerSettingsService;
+      const [targetProject, settings] = yield* Effect.all([
+        projects.getById(input.targetProjectId).pipe(
+          Effect.mapError(projectFailure),
+          Effect.flatMap(
+            Option.match({
+              onNone: () =>
+                Effect.fail(
+                  new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: "The target project was not found.",
+                  }),
+                ),
+              onSome: Effect.succeed,
+            }),
+          ),
+        ),
+        settingsService.getSettings.pipe(Effect.orElseSucceed(() => null)),
+      ]);
+      const senderProjectId = caller.caller?.projectId ?? input.targetProjectId;
+      const targetAccess =
+        settings?.projectSettingsOverrides[targetProject.id]?.coordinatorCrossProjectAccess;
+      const sameProject = senderProjectId === targetProject.id;
+      const explicitlyAllowed =
+        targetAccess?.allowInboxMessages === true ||
+        (targetAccess?.allowReadFromProjectIds ?? []).includes(senderProjectId);
+      if (!sameProject && !explicitlyAllowed) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: `Project "${targetProject.title}" has not enabled cross-project inbox messages from this project. Enable it in Project Settings -> Cross-Project Access.`,
+        });
+      }
+      const senderProject = sameProject
+        ? targetProject
+        : yield* projects
+            .getById(senderProjectId)
+            .pipe(Effect.mapError(projectFailure), Effect.map(Option.getOrUndefined));
+      const messageId = yield* newCommandId();
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const message = yield* ProjectInboxStore.appendProjectInboxMessage(
+        targetProject.workspaceRoot,
+        {
+          id: messageId,
+          fromProjectId: senderProjectId,
+          fromProjectTitle: senderProject?.title ?? senderProjectId,
+          senderThreadId: caller.caller?.id ?? null,
+          subject: input.subject.trim(),
+          body: input.body.trim(),
+          createdAt: now,
+        },
+      ).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("Failed to deliver cross-project inbox message", {
+            targetProjectId: targetProject.id,
+            error,
+          }),
+        ),
+        Effect.mapError(
+          () =>
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "Could not deliver cross-project inbox message.",
+            }),
+        ),
+      );
+      return {
+        targetProjectId: targetProject.id,
+        message,
+      };
+    }),
   ),
 });

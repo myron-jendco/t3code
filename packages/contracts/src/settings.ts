@@ -1371,6 +1371,64 @@ export const CoordinatorRoutingPolicy = Schema.Struct({
 });
 export type CoordinatorRoutingPolicy = typeof CoordinatorRoutingPolicy.Type;
 
+export const CoordinatorRemoteRoutingPreference = Schema.Literals([
+  "local_only",
+  "prefer_local",
+  "heavy_to_remote",
+  "prefer_remote",
+]);
+export type CoordinatorRemoteRoutingPreference = typeof CoordinatorRemoteRoutingPreference.Type;
+
+export const CoordinatorRemoteWorkerPolicy = Schema.Struct({
+  routingPreference: Schema.optionalKey(CoordinatorRemoteRoutingPreference),
+  preferredEnvironmentId: Schema.optionalKey(Schema.NullOr(EnvironmentId)),
+  offloadTags: Schema.optionalKey(Schema.Array(TrimmedString).check(Schema.isMaxLength(12))),
+});
+export type CoordinatorRemoteWorkerPolicy = typeof CoordinatorRemoteWorkerPolicy.Type;
+
+export const CoordinatorCrossProjectAccess = Schema.Struct({
+  allowReadFromProjectIds: Schema.optionalKey(
+    Schema.Array(ProjectId).check(Schema.isMaxLength(32)),
+  ),
+  allowInboxMessages: Schema.optionalKey(Schema.Boolean),
+});
+export type CoordinatorCrossProjectAccess = typeof CoordinatorCrossProjectAccess.Type;
+
+export const CoordinatorCustomViewKind = Schema.Literals([
+  "html_artifact",
+  "markdown_doc",
+  "filtered_threads",
+  "memory_browser",
+  "cross_project_inbox",
+]);
+export type CoordinatorCustomViewKind = typeof CoordinatorCustomViewKind.Type;
+
+export const CoordinatorCustomView = Schema.Struct({
+  id: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+  kind: CoordinatorCustomViewKind,
+  sourcePath: Schema.optionalKey(TrimmedString.check(Schema.isMaxLength(512))),
+  filterQuery: Schema.optionalKey(TrimmedString.check(Schema.isMaxLength(200))),
+});
+export type CoordinatorCustomView = typeof CoordinatorCustomView.Type;
+
+export const CoordinatorAutoApprovalMode = Schema.Literals([
+  "off",
+  "safe_reads_and_tests",
+  "workspace_edits_and_tests",
+]);
+export type CoordinatorAutoApprovalMode = typeof CoordinatorAutoApprovalMode.Type;
+
+export const CoordinatorAutoApprovalPolicy = Schema.Struct({
+  mode: Schema.optionalKey(CoordinatorAutoApprovalMode),
+  allowReadOnlyCommands: Schema.optionalKey(Schema.Boolean),
+  allowTestAndLintCommands: Schema.optionalKey(Schema.Boolean),
+  extraSafeCommandPrefixes: Schema.optionalKey(
+    Schema.Array(TrimmedString.check(Schema.isMaxLength(120))).check(Schema.isMaxLength(32)),
+  ),
+});
+export type CoordinatorAutoApprovalPolicy = typeof CoordinatorAutoApprovalPolicy.Type;
+
 /** Absent keys inherit; null is a value for nullable settings.
  * providerInstances overrides fields per instance; other keys replace the whole setting. */
 export const ProjectSettingsOverrides = Schema.Struct({
@@ -1411,11 +1469,25 @@ export const ProjectSettingsOverrides = Schema.Struct({
   coordinatorPinnedContextFiles: Schema.optionalKey(Schema.Array(TrimmedString)),
   /** Per-project Model Router overrides and worker guardrails edited in Coordinator Routing/Settings. */
   coordinatorRoutingPolicy: Schema.optionalKey(CoordinatorRoutingPolicy),
+  /** Multi-machine remote worker pool routing preferences for linked peer environments. */
+  coordinatorRemoteWorkerPolicy: Schema.optionalKey(CoordinatorRemoteWorkerPolicy),
+  /** Consent-gated cross-project read allowlist and project-to-project inbox toggle. */
+  coordinatorCrossProjectAccess: Schema.optionalKey(CoordinatorCrossProjectAccess),
+  /** User-pinned custom views shown in the Coordinator overview tab strip. */
+  coordinatorCustomViews: Schema.optionalKey(
+    Schema.Array(CoordinatorCustomView).check(Schema.isMaxLength(12)),
+  ),
+  /** Provider-agnostic background safety classifier for unattended worker approvals. */
+  coordinatorAutoApprovalPolicy: Schema.optionalKey(CoordinatorAutoApprovalPolicy),
 } satisfies Record<
   | ProjectScopedServerSettingKey
   | "providerInstances"
   | "coordinatorPinnedContextFiles"
-  | "coordinatorRoutingPolicy",
+  | "coordinatorRoutingPolicy"
+  | "coordinatorRemoteWorkerPolicy"
+  | "coordinatorCrossProjectAccess"
+  | "coordinatorCustomViews"
+  | "coordinatorAutoApprovalPolicy",
   unknown
 >);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;

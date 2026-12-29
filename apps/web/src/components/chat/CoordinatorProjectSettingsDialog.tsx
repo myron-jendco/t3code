@@ -38,9 +38,12 @@ import {
 } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 import { CoordinatorRoutingPolicyEditor } from "./CoordinatorRoutingPolicyEditor";
+import { CoordinatorCollaborationAndSafetySection } from "./CoordinatorCollaborationAndSafetySection";
+import { CoordinatorCrossProjectSection } from "./CoordinatorCrossProjectSection";
+import { CoordinatorRemotePoolSection } from "./CoordinatorRemotePoolSection";
 import { CoordinatorSchedulesTab } from "./CoordinatorSchedulesTab";
 
-type SettingsModalTab = "general" | "routing" | "schedules" | "safety";
+type SettingsModalTab = "general" | "routing" | "schedules" | "network" | "safety";
 
 /**
  * In-context Project Settings modal launched directly from the Coordinator header strip so users
@@ -88,6 +91,11 @@ export function CoordinatorProjectSettingsDialog(props: {
   const activeWorkerIds = props.overview.rows
     .filter((entry) => entry.row.active && entry.row.childThreadId !== null)
     .map((entry) => entry.row.childThreadId!);
+  const projectThreadIds = new Set<string>(
+    props.overview.rows
+      .map((entry) => entry.row.childThreadId)
+      .filter((id): id is NonNullable<typeof id> => id !== null),
+  );
   const enabledProjectSchedules = (tasksQuery.data?.tasks ?? []).filter(
     (task) => projectId !== null && task.projectId === projectId && task.enabled,
   );
@@ -165,13 +173,14 @@ export function CoordinatorProjectSettingsDialog(props: {
           <div
             role="tablist"
             aria-label={gt`Project settings sections`}
-            className="grid grid-cols-4 rounded-lg bg-muted/50 p-0.5"
+            className="grid grid-cols-5 rounded-lg bg-muted/50 p-0.5"
           >
             {(
               [
                 { id: "general" as const, label: gt`General` },
                 { id: "routing" as const, label: gt`Routing` },
                 { id: "schedules" as const, label: gt`Schedules` },
+                { id: "network" as const, label: gt`Remote & Links` },
                 { id: "safety" as const, label: gt`Ops & Safety` },
               ] as const
             ).map((tab) => {
@@ -308,8 +317,23 @@ export function CoordinatorProjectSettingsDialog(props: {
             <div className="-mx-3 flex min-h-56 flex-col">
               <CoordinatorSchedulesTab environmentId={environmentId} projectId={projectId} />
             </div>
+          ) : activeTab === "network" ? (
+            <div className="flex flex-col gap-3">
+              <CoordinatorRemotePoolSection environmentId={environmentId} projectId={projectId} />
+              <CoordinatorCrossProjectSection
+                environmentId={environmentId}
+                projectId={projectId}
+                cwd={props.project?.workspaceRoot ?? null}
+              />
+            </div>
           ) : (
             <div className="flex flex-col gap-3">
+              <CoordinatorCollaborationAndSafetySection
+                threadRef={props.threadRef}
+                projectId={projectId}
+                projectThreadIds={projectThreadIds}
+              />
+
               <div className="flex items-start gap-2.5 rounded-lg border border-border/60 bg-muted/20 p-3">
                 <ShieldCheckIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-success" />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">

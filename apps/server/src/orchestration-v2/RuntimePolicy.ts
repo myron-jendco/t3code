@@ -6,14 +6,17 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isRuntimeModeAbove, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
+import * as ProjectMemoryStore from "../workspace/ProjectMemoryStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -141,6 +144,8 @@ export const layerFromProjectStore: Layer.Layer<
     const agentEnvironment = yield* AgentSourceControlEnvironment.AgentSourceControlEnvironment;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const optionalFileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const optionalPeerLinks = yield* Effect.serviceOption(PeerLinks.PeerLinks);
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const { managedPolicy } = serverSettings;
@@ -153,31 +158,30 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
-        const cwd =
-          input.thread.worktreePath ??
-          (yield* projects.get(input.thread.projectId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new RuntimePolicyResolveError({
-                  projectId: input.thread.projectId,
-                  providerInstanceId: input.modelSelection.instanceId,
-                  cause,
-                }),
-            ),
-            Effect.flatMap(
-              Option.match({
-                onNone: () =>
-                  Effect.fail(
-                    new RuntimePolicyResolveError({
-                      projectId: input.thread.projectId,
-                      providerInstanceId: input.modelSelection.instanceId,
-                      cause: "Project not found.",
-                    }),
-                  ),
-                onSome: (project) => Effect.succeed(project.workspaceRoot),
+        const projectRoot = yield* projects.get(input.thread.projectId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new RuntimePolicyResolveError({
+                projectId: input.thread.projectId,
+                providerInstanceId: input.modelSelection.instanceId,
+                cause,
               }),
-            ),
-          ));
+          ),
+          Effect.flatMap(
+            Option.match({
+              onNone: () =>
+                Effect.fail(
+                  new RuntimePolicyResolveError({
+                    projectId: input.thread.projectId,
+                    providerInstanceId: input.modelSelection.instanceId,
+                    cause: "Project not found.",
+                  }),
+                ),
+              onSome: (project) => Effect.succeed(project.workspaceRoot),
+            }),
+          ),
+        );
+        const cwd = input.thread.worktreePath ?? projectRoot;
         const policy = {
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
@@ -199,6 +203,15 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const readProjectMemory = Option.isSome(optionalFileSystem)
+          ? ProjectMemoryStore.readProjectMemoryDigestForPrompt(projectRoot).pipe(
+              Effect.provideService(FileSystem.FileSystem, optionalFileSystem.value),
+              Effect.orElseSucceed(() => null),
+            )
+          : Effect.succeed(null);
+        const readPeerNames = Option.isSome(optionalPeerLinks)
+          ? optionalPeerLinks.value.names.pipe(Effect.orElseSucceed(() => [] as const))
+          : Effect.succeed([] as const);
         // A GitHub token set on the provider instance itself names who that agent is.
         const readSettingsAndEnvironment = serverSettings.getSettings.pipe(
           Effect.orElseSucceed(() => null),
@@ -206,6 +219,7 @@ export const layerFromProjectStore: Layer.Layer<
             const projectOverride = settings?.projectSettingsOverrides[input.thread.projectId];
             const pinnedContextFiles = projectOverride?.coordinatorPinnedContextFiles ?? [];
             const coordinatorRoutingPolicy = projectOverride?.coordinatorRoutingPolicy;
+            const coordinatorRemoteWorkerPolicy = projectOverride?.coordinatorRemoteWorkerPolicy;
             const instanceSetsToken = (
               settings?.providerInstances[input.modelSelection.instanceId]?.environment ?? []
             ).some((variable) => variable.name === "GH_TOKEN" || variable.name === "GITHUB_TOKEN");
@@ -218,17 +232,54 @@ export const layerFromProjectStore: Layer.Layer<
                 environment,
                 pinnedContextFiles,
                 coordinatorRoutingPolicy,
+                coordinatorRemoteWorkerPolicy,
               })),
             );
           }),
         );
-        const [workspace, { environment, pinnedContextFiles, coordinatorRoutingPolicy }] =
-          yield* Effect.all([readWorkspace, readSettingsAndEnvironment], { concurrency: 2 });
+        const [
+          workspace,
+          {
+            environment,
+            pinnedContextFiles,
+            coordinatorRoutingPolicy,
+            coordinatorRemoteWorkerPolicy,
+          },
+          coordinatorProjectMemory,
+          linkedPeers,
+        ] = yield* Effect.all(
+          [readWorkspace, readSettingsAndEnvironment, readProjectMemory, readPeerNames],
+          { concurrency: 4 },
+        );
+        const remotePoolLines: Array<string> = [];
+        const remotePref = coordinatorRemoteWorkerPolicy?.routingPreference;
+        if (remotePref !== undefined && remotePref !== "local_only") {
+          remotePoolLines.push(`Remote worker routing preference: ${remotePref}`);
+        }
+        if (coordinatorRemoteWorkerPolicy?.preferredEnvironmentId) {
+          remotePoolLines.push(
+            `Preferred remote environmentId: ${coordinatorRemoteWorkerPolicy.preferredEnvironmentId}`,
+          );
+        }
+        if ((coordinatorRemoteWorkerPolicy?.offloadTags?.length ?? 0) > 0) {
+          remotePoolLines.push(
+            `Offload categories: ${coordinatorRemoteWorkerPolicy!.offloadTags!.join(", ")}`,
+          );
+        }
+        if (linkedPeers.length > 0 && remotePref !== "local_only") {
+          remotePoolLines.push(
+            `Linked remote machines: ${linkedPeers.map((peer) => `${peer.label} (environmentId: ${peer.environmentId})`).join(", ")}`,
+          );
+        }
+        const coordinatorRemotePoolSummary =
+          remotePoolLines.length > 0 ? remotePoolLines.join("\n") : undefined;
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
           ...(pinnedContextFiles.length === 0 ? {} : { pinnedContextFiles }),
           ...(coordinatorRoutingPolicy === undefined ? {} : { coordinatorRoutingPolicy }),
+          ...(coordinatorProjectMemory === null ? {} : { coordinatorProjectMemory }),
+          ...(coordinatorRemotePoolSummary === undefined ? {} : { coordinatorRemotePoolSummary }),
           ...(Object.keys(environment).length === 0 ? {} : { environment }),
         });
       }),

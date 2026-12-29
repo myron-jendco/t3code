@@ -45,6 +45,8 @@ import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { CoordinatorKnowledgeVault } from "./CoordinatorKnowledgeVault";
+import { CoordinatorMemorySection } from "./CoordinatorMemorySection";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
 const PINNED_CONTEXT_STORAGE_PREFIX = "t3code:coordinator-pinned-context:v1:";
@@ -95,6 +97,7 @@ export function CoordinatorContextPanel(props: {
   readonly threadRef: ScopedThreadRef;
   readonly project: EnvironmentProject | null;
   readonly cwd: string | null;
+  readonly onSendCoordinatorPrompt?: ((prompt: string) => Promise<void> | void) | undefined;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -396,6 +399,22 @@ export function CoordinatorContextPanel(props: {
               </div>
             ) : null}
           </section>
+
+          {/* Provider-agnostic persistent Project Memory (.t3/memory/) */}
+          <CoordinatorMemorySection
+            threadRef={threadRef}
+            project={project}
+            cwd={cwd}
+            onSendCoordinatorPrompt={props.onSendCoordinatorPrompt}
+          />
+
+          {/* Uploaded Project Knowledge Vault (.t3/knowledge/) + hybrid search */}
+          <CoordinatorKnowledgeVault
+            threadRef={threadRef}
+            project={project}
+            cwd={cwd}
+            onSendCoordinatorPrompt={props.onSendCoordinatorPrompt}
+          />
 
           {/* Pinned context files section (supports drag-and-drop & click-to-pin) */}
           <section data-coordinator-context-section="pinned" className="flex flex-col gap-1.5">

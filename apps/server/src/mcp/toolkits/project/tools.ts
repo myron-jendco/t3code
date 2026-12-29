@@ -53,6 +53,7 @@ import * as Toolkit from "effect/ai/Toolkit";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ProjectMemoryStore from "../../../workspace/ProjectMemoryStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
@@ -292,6 +293,201 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
   // A linked environment's handoff calls this; nothing else is offered it.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 
+const ProjectMemorySummarySchema = Schema.Struct({
+  category: ProjectMemoryStore.ProjectMemoryCategory,
+  slug: Schema.String,
+  relativePath: Schema.String,
+  title: Schema.String,
+  summary: Schema.String,
+  updatedAt: Schema.NullOr(Schema.String),
+  sourceThreadId: Schema.NullOr(Schema.String),
+});
+
+const ProjectMemoryListTool = Tool.make("t3_project_memory_list", {
+  ...shared,
+  description:
+    "List shared persistent project memory files (.t3/memory/MEMORY.md and typed topic files across user, feedback, project, and reference categories). Shared across all providers (Claude, OpenAI, Gemini).",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    category: Schema.optional(ProjectMemoryStore.ProjectMemoryCategory),
+  }),
+  success: Schema.Struct({
+    projectId: ProjectId,
+    indexPath: Schema.String,
+    hasIndex: Schema.Boolean,
+    entries: Schema.Array(ProjectMemorySummarySchema),
+  }),
+  dependencies: [...shared.dependencies, FileSystem.FileSystem],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const ProjectMemoryReadTool = Tool.make("t3_project_memory_read", {
+  ...shared,
+  description:
+    "Read the shared project memory index (MEMORY.md when category/slug are omitted) or a specific typed topic memory entry.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    category: Schema.optional(ProjectMemoryStore.ProjectMemoryCategory),
+    slug: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({
+    projectId: ProjectId,
+    found: Schema.Boolean,
+    relativePath: Schema.NullOr(Schema.String),
+    title: Schema.NullOr(Schema.String),
+    category: Schema.NullOr(ProjectMemoryStore.ProjectMemoryCategory),
+    slug: Schema.NullOr(Schema.String),
+    updatedAt: Schema.NullOr(Schema.String),
+    content: Schema.NullOr(Schema.String),
+  }),
+  dependencies: [...shared.dependencies, FileSystem.FileSystem],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const ProjectMemoryWriteTool = Tool.make("t3_project_memory_write", {
+  ...shared,
+  description:
+    "Create or update a typed persistent project memory entry in .t3/memory/topics/<category>/<slug>.md and refresh .t3/memory/MEMORY.md. Distill durable user preferences, architecture decisions, pitfalls, and external references here so every provider shares one project brain.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    category: ProjectMemoryStore.ProjectMemoryCategory,
+    slug: TrimmedNonEmptyString,
+    title: TrimmedNonEmptyString,
+    content: Schema.String.check(Schema.isMaxLength(32000)),
+  }),
+  success: Schema.Struct({
+    projectId: ProjectId,
+    entry: ProjectMemorySummarySchema,
+  }),
+  dependencies: [...shared.dependencies, FileSystem.FileSystem],
+}).annotate(Tool.Destructive, true);
+
+const ProjectMemoryDeleteTool = Tool.make("t3_project_memory_delete", {
+  ...shared,
+  description:
+    "Delete an outdated or superseded topic memory entry from .t3/memory/topics/<category>/<slug>.md and refresh MEMORY.md.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    category: ProjectMemoryStore.ProjectMemoryCategory,
+    slug: TrimmedNonEmptyString,
+  }),
+  success: Schema.Struct({
+    projectId: ProjectId,
+    deleted: Schema.Boolean,
+  }),
+  dependencies: [...shared.dependencies, FileSystem.FileSystem],
+}).annotate(Tool.Destructive, true);
+
+const ProjectKnowledgeListTool = Tool.make("t3_project_knowledge_list", {
+  ...shared,
+  description:
+    "List uploaded non-git reference documents stored in the project Knowledge Vault (.t3/knowledge/) along with total vault bytes and quota.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+  }),
+  success: Schema.Struct({
+    projectId: ProjectId,
+    directory: Schema.String,
+    quotaBytes: Schema.Number,
+    totalBytes: Schema.Number,
+    files: Schema.Array(
+      Schema.Struct({
+        relativePath: Schema.String,
+        name: Schema.String,
+        byteSize: Schema.Number,
+        extension: Schema.String,
+        searchable: Schema.Boolean,
+      }),
+    ),
+  }),
+  dependencies: [...shared.dependencies, FileSystem.FileSystem],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const ProjectKnowledgeSearchTool = Tool.make("t3_project_knowledge_search", {
+  ...shared,
+  description:
+    "Run hybrid lexical + fuzzy chunked search over uploaded documents in the project Knowledge Vault (.t3/knowledge/) and pinned reference files.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    query: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+    limit: Schema.optional(clampedPositiveInt(25)),
+  }),
+  success: Schema.Struct({
+    projectId: ProjectId,
+    query: Schema.String,
+    searchedFiles: Schema.Number,
+    totalChunks: Schema.Number,
+    hits: Schema.Array(
+      Schema.Struct({
+        relativePath: Schema.String,
+        heading: Schema.NullOr(Schema.String),
+        lineStart: Schema.Number,
+        lineEnd: Schema.Number,
+        score: Schema.Number,
+        excerpt: Schema.String,
+      }),
+    ),
+  }),
+  dependencies: [...shared.dependencies, FileSystem.FileSystem],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const ProjectInboxMessageSchema = Schema.Struct({
+  id: Schema.String,
+  fromProjectId: Schema.String,
+  fromProjectTitle: Schema.String,
+  senderThreadId: Schema.NullOr(Schema.String),
+  subject: Schema.String,
+  body: Schema.String,
+  createdAt: Schema.String,
+});
+
+const ProjectInboxListTool = Tool.make("t3_project_inbox_list", {
+  ...shared,
+  description:
+    "List incoming cross-project messages delivered to this project's Coordinator inbox (.t3/inbox/messages.json).",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    limit: Schema.optional(clampedPositiveInt(50)),
+  }),
+  success: Schema.Struct({
+    projectId: ProjectId,
+    messages: Schema.Array(ProjectInboxMessageSchema),
+  }),
+  dependencies: [...shared.dependencies, FileSystem.FileSystem],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const ProjectMessageSendTool = Tool.make("t3_project_message_send", {
+  ...shared,
+  description:
+    "Send a consent-gated cross-project message to another project's Coordinator inbox. Succeeds only if the target project enabled incoming cross-project messages or explicitly allowlisted the sender project.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    targetProjectId: ProjectId,
+    subject: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+    body: Schema.String.check(Schema.isMaxLength(16000)),
+  }),
+  success: Schema.Struct({
+    targetProjectId: ProjectId,
+    message: ProjectInboxMessageSchema,
+  }),
+  dependencies: [...shared.dependencies, FileSystem.FileSystem],
+}).annotate(Tool.Destructive, true);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
   ThreadImportTool,
@@ -301,4 +497,12 @@ export const ProjectToolkit = Toolkit.make(
   ProjectUpdateTool,
   ProjectDeleteTool,
   ProjectCloneTool,
+  ProjectMemoryListTool,
+  ProjectMemoryReadTool,
+  ProjectMemoryWriteTool,
+  ProjectMemoryDeleteTool,
+  ProjectKnowledgeListTool,
+  ProjectKnowledgeSearchTool,
+  ProjectInboxListTool,
+  ProjectMessageSendTool,
 );

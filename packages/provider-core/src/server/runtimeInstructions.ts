@@ -34,6 +34,8 @@ export function buildRuntimeInstructions(runtime: {
         | "pinnedContextFiles"
         | "coordinatorWorkstreamChild"
         | "coordinatorRoutingPolicy"
+        | "coordinatorProjectMemory"
+        | "coordinatorRemotePoolSummary"
       >
     | undefined;
 }): string {
@@ -95,6 +97,8 @@ export function buildWorkspaceInstructions(
     | "pinnedContextFiles"
     | "coordinatorWorkstreamChild"
     | "coordinatorRoutingPolicy"
+    | "coordinatorProjectMemory"
+    | "coordinatorRemotePoolSummary"
   >,
 ): string {
   const sections: Array<string> = [];
@@ -209,6 +213,38 @@ export function buildWorkspaceInstructions(
       if (usedBytes + byteLength(policyBlock) <= WORKSPACE_INSTRUCTIONS_MAX_BYTES) {
         sections.push(policyBlock);
       }
+    }
+  }
+
+  const projectMemory = runtimePolicy.coordinatorProjectMemory?.trim();
+  if (projectMemory && projectMemory.length > 0) {
+    const usedBytes = sections.reduce((sum, block) => sum + byteLength(block) + 2, 0);
+    const head = "<coordinator_project_memory>\nShared persistent project memory (.t3/memory/):\n";
+    const tail = "\n</coordinator_project_memory>";
+    const remaining = WORKSPACE_INSTRUCTIONS_MAX_BYTES - usedBytes - byteLength(head + tail) - 16;
+    if (remaining > 80) {
+      const sanitized = projectMemory
+        .replaceAll("<coordinator_project_memory>", "")
+        .replaceAll("</coordinator_project_memory>", "")
+        .trim();
+      const clipped =
+        byteLength(sanitized) <= remaining
+          ? sanitized
+          : `${sanitized.slice(0, Math.max(40, remaining - 4))}...`;
+      sections.push(`${head}${clipped}${tail}`);
+    }
+  }
+
+  const remotePool = runtimePolicy.coordinatorRemotePoolSummary?.trim();
+  if (remotePool && remotePool.length > 0) {
+    const usedBytes = sections.reduce((sum, block) => sum + byteLength(block) + 2, 0);
+    const sanitized = remotePool
+      .replaceAll("<coordinator_remote_pool>", "")
+      .replaceAll("</coordinator_remote_pool>", "")
+      .trim();
+    const block = `<coordinator_remote_pool>\n${sanitized}\n</coordinator_remote_pool>`;
+    if (usedBytes + byteLength(block) <= WORKSPACE_INSTRUCTIONS_MAX_BYTES) {
+      sections.push(block);
     }
   }
 

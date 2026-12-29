@@ -177,6 +177,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as ApprovalSafetyClassifier from "./ApprovalSafetyClassifier.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
@@ -21648,6 +21649,84 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     withoutParentSpan,
     Effect.forkScoped,
   );
+
+  // Provider-agnostic auto-approval safety classifier: evaluates pending live approval requests
+  // across Claude, Codex, Gemini, ACP, OpenCode, and Pi when a project enables the safety policy.
+  yield* eventSink
+    .stream({
+      afterSequence: terminalEventsAfterSequence,
+      eventType: "runtime-request.updated",
+    })
+    .pipe(
+      Stream.runForEach(({ event }) => {
+        if (event.type !== "runtime-request.updated") return Effect.void;
+        const runtimeRequest = event.payload;
+        if (
+          runtimeRequest.status !== "pending" ||
+          runtimeRequest.responseCapability.type !== "live" ||
+          (runtimeRequest.kind !== "command" &&
+            runtimeRequest.kind !== "file-read" &&
+            runtimeRequest.kind !== "file-change")
+        ) {
+          return Effect.void;
+        }
+        return Effect.gen(function* () {
+          const thread = yield* projectionStore.getThreadShell(event.threadId);
+          if (thread === null) return;
+          const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+          const policy =
+            settings?.projectSettingsOverrides[thread.projectId]?.coordinatorAutoApprovalPolicy;
+          if (!policy || (policy.mode ?? "off") === "off") return;
+          const [projectOption, records] = yield* Effect.all(
+            [
+              projects.get(thread.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
+              projectionStore.getThreadRecords(event.threadId, ["turnItems"], {
+                turnItemTypes: ["approval_request"],
+              }),
+            ],
+            { concurrency: 2 },
+          );
+          const approvalItem = records.turnItems.find(
+            (item) => item.type === "approval_request" && item.requestId === runtimeRequest.id,
+          );
+          const classification = ApprovalSafetyClassifier.classifyApprovalRequest({
+            policy,
+            request: runtimeRequest,
+            approvalItem: approvalItem?.type === "approval_request" ? approvalItem : undefined,
+            workspaceRoot: Option.isSome(projectOption) ? projectOption.value.workspaceRoot : null,
+            worktreePath: thread.worktreePath,
+          });
+          if (classification.verdict !== "auto_approve") return;
+          yield* dispatchWithReceipt({
+            type: "runtime-request.respond",
+            commandId: CommandId.make(`auto-approve:${event.threadId}:${runtimeRequest.id}`),
+            threadId: event.threadId,
+            requestId: runtimeRequest.id,
+            decision: "accept",
+          }).pipe(
+            Effect.tap(() =>
+              Effect.logInfo("Auto-approved safe worker runtime request", {
+                threadId: event.threadId,
+                requestId: runtimeRequest.id,
+                kind: runtimeRequest.kind,
+                reason: classification.reason,
+              }),
+            ),
+            Effect.ignore,
+          );
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Auto-approval safety classifier check failed", {
+              threadId: event.threadId,
+              requestId: runtimeRequest.id,
+              cause,
+            }),
+          ),
+        );
+      }),
+      withoutParentSpan,
+      Effect.forkScoped,
+    );
 
   // Acceptance clears a result's delivery before the provider reads it, so only the pending item
   // records that the parent still needs it.
