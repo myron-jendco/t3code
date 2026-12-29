@@ -1,4 +1,4 @@
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { msg } from "gt-react";
@@ -24,7 +24,13 @@ import {
   parseThreadKey,
   threadKey,
 } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EnvironmentId,
+  NodeId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadIssueLink } from "@t3tools/contracts/issue";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -726,6 +732,93 @@ export function useDescendantSubagentShells(
     ref === null
       ? EMPTY_SUBAGENT_SHELLS_ATOM
       : environmentThreadShells.descendantSubagentsAtom(ref),
+  );
+}
+
+const EMPTY_ASSISTANT_TEXT_MAP: ReadonlyMap<ThreadId, string> = new Map();
+const EMPTY_ASSISTANT_TEXT_MAP_ATOM = Atom.make(EMPTY_ASSISTANT_TEXT_MAP);
+
+function assistantTextMapsEqual(
+  left: ReadonlyMap<ThreadId, string>,
+  right: ReadonlyMap<ThreadId, string>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [key, value] of left) {
+    if (right.get(key) !== value) return false;
+  }
+  return true;
+}
+
+const MAX_PROJECT_ASSISTANT_TEXT_THREADS = 20;
+
+const projectLatestAssistantTextAtomFamily = Atom.family((key: string) => {
+  const [rawEnvironmentId = "", rawProjectId = "", rawCoordinatorThreadId = ""] = key.split("\0");
+  const environmentId = rawEnvironmentId as EnvironmentId;
+  const projectId = rawProjectId as ProjectId;
+  const coordinatorThreadId =
+    rawCoordinatorThreadId.length > 0 ? (rawCoordinatorThreadId as ThreadId) : null;
+  return Atom.make((get) => {
+    const shells = get(environmentThreadShells.environmentThreadsAtom(environmentId));
+    const candidates = shells
+      .filter((shell) => {
+        if (shell.projectId !== projectId || shell.deletedAt !== null) return false;
+        if (shell.archivedAt !== null || shell.settledOverride === "settled") return false;
+        if (shell.lineage.sideChat === true) return false;
+        if (coordinatorThreadId !== null && shell.id === coordinatorThreadId) return false;
+        if (shell.pendingRuntimeRequest !== null) return false;
+        if (
+          shell.status === "running" ||
+          shell.status === "starting" ||
+          shell.status === "queued" ||
+          shell.status === "preparing"
+        ) {
+          return false;
+        }
+        if (
+          shell.lineage.relationshipToParent === "subagent" &&
+          (coordinatorThreadId === null || shell.lineage.parentThreadId !== coordinatorThreadId)
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .toSorted((a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt))
+      .slice(0, MAX_PROJECT_ASSISTANT_TEXT_THREADS);
+    const map = new Map<ThreadId, string>();
+    for (const shell of candidates) {
+      const detail = get(
+        environmentThreadDetails.quietThreadAtom({ environmentId, threadId: shell.id }),
+      );
+      const messages = detail?.projection?.messages;
+      if (!messages || messages.length === 0) continue;
+      for (let index = messages.length - 1; index >= 0; index -= 1) {
+        const message = messages[index];
+        if (!message || message.role === "system") continue;
+        if (message.role === "assistant" && message.text.trim().length > 0) {
+          map.set(shell.id, message.text);
+        }
+        break;
+      }
+    }
+    return map as ReadonlyMap<ThreadId, string>;
+  }).pipe(
+    Atom.withEquality(assistantTextMapsEqual),
+    Atom.withLabel(`web-project-latest-assistant-text:${key}`),
+  );
+});
+
+/** Latest assistant message text per unsettled project thread (only when the latest turn ended with an assistant message). */
+export function useProjectLatestAssistantText(
+  environmentId: EnvironmentId | null,
+  projectId: ProjectId | null,
+  coordinatorThreadId: ThreadId | null = null,
+): ReadonlyMap<ThreadId, string> {
+  return useAtomValue(
+    environmentId === null || projectId === null
+      ? EMPTY_ASSISTANT_TEXT_MAP_ATOM
+      : projectLatestAssistantTextAtomFamily(
+          `${environmentId}\0${projectId}\0${coordinatorThreadId ?? ""}`,
+        ),
   );
 }
 

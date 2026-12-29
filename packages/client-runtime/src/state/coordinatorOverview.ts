@@ -398,10 +398,42 @@ function isUnreadCompletedResult(
   return DateTime.toEpochMillis(completedAt) > DateTime.toEpochMillis(shell.lastVisitedAt);
 }
 
+const EXPLICIT_USER_DECISION_PATTERNS: ReadonlyArray<RegExp> = [
+  /^#{1,4}\s*(?:decision|decisions|question|questions)\s+(?:for\s+(?:the\s+)?user|for\s+you|needed)\b/im,
+  /\b(?:which|what)\s+(?:option|replacement|approach|direction|one|path|model)\s+(?:should|would|do)\s+(?:i|we|you)\b/i,
+  /\breply\s+(?:with\s+)?["'“][^"'”]+["'”]/i,
+  /\bhow\s+would\s+you\s+like\s+(?:me\s+)?to\s+proceed\b/i,
+  /\b(?:please\s+)?(?:confirm|choose|pick|let\s+me\s+know)\s+(?:which|how|whether|if\s+you|before)\b/i,
+  /\b(?:want|would\s+you\s+like)\s+me\s+to\b[^.!?\n]*\?/i,
+  /\bshould\s+i\b[^.!?\n]*\?/i,
+];
+
+const USER_DIRECTED_QUESTION_CUE =
+  /\b(?:you|your|should\s+i|want\s+me|would\s+you|which|reply|confirm|prefer|proceed|option|choose|pick)\b/i;
+
+/** Detects plain-text blockers or decision requests where a worker stopped to ask the user. */
+export function assistantTextAwaitsUserDecision(text: string | null | undefined): boolean {
+  if (!text) return false;
+  const stripped = text.replace(/```[\s\S]*?```/g, "").trim();
+  if (stripped.length === 0) return false;
+  if (EXPLICIT_USER_DECISION_PATTERNS.some((pattern) => pattern.test(stripped))) {
+    return true;
+  }
+  const lines = stripped
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !/^[-*_]{3,}$/.test(line));
+  const lastLine = lines.at(-1);
+  if (!lastLine) return false;
+  const withoutLinks = lastLine.replace(/https?:\/\/\S+/g, "").trim();
+  return withoutLinks.endsWith("?") && USER_DIRECTED_QUESTION_CUE.test(withoutLinks);
+}
+
 /** Classifies a delegated worker thread into its Claude Projects (Beta) triage bucket. */
 export function classifyCoordinatorWorkerBucket(input: {
   readonly row: ThreadSubagentOverviewRow;
   readonly parentThread: Pick<OrchestrationV2ThreadShell, "branch" | "worktreePath"> | null;
+  readonly latestAssistantText?: string | null | undefined;
 }): {
   readonly bucket: CoordinatorThreadBucket;
   readonly attentionKind: "approval" | "user_input" | null;
@@ -415,7 +447,22 @@ export function classifyCoordinatorWorkerBucket(input: {
     childShell.archivedAt === null &&
     childShell.settledOverride !== "settled" &&
     childShell.pendingRuntimeRequest?.kind === "user_input";
-  const attentionKind = rawAttentionKind ?? (hasPendingCoordinatorQuestion ? "user_input" : null);
+  const latestMessageText =
+    input.latestAssistantText ??
+    row.subagent?.result ??
+    (childShell?.latestVisibleMessage?.role === "assistant"
+      ? childShell.latestVisibleMessage.text
+      : null);
+  const hasConversationalQuestion =
+    !active &&
+    !row.subtreeActive &&
+    childShell !== null &&
+    childShell.archivedAt === null &&
+    childShell.settledOverride !== "settled" &&
+    assistantTextAwaitsUserDecision(latestMessageText);
+  const attentionKind =
+    rawAttentionKind ??
+    (hasPendingCoordinatorQuestion || hasConversationalQuestion ? "user_input" : null);
   const prs = visiblePullRequestsOf(childShell);
   const landingPr = prs.find(isPullRequestLanding) ?? null;
   const openPr = landingPr ?? prs.find(isPullRequestOpen) ?? null;
@@ -453,6 +500,13 @@ export function classifyCoordinatorWorkerBucket(input: {
   }
   if (childShell?.settledOverride === "settled") {
     return { bucket: "resolved", attentionKind: null, primaryPullRequest };
+  }
+  // Unsettled top-level / launched project threads stay in Ready for review even after being opened,
+  // until the user explicitly resolves (settles) or archives them.
+  const isUnsettledProjectThread =
+    childShell !== null && childShell.lineage.relationshipToParent !== "subagent";
+  if ((status === "completed" || status === "idle") && isUnsettledProjectThread) {
+    return { bucket: "ready_for_review", attentionKind: null, primaryPullRequest };
   }
   const hasDistinctBranchOrWorktree =
     childShell !== null &&
@@ -575,6 +629,7 @@ export function deriveCoordinatorOverview(input: {
     OrchestrationV2ThreadShell,
     "id" | "title" | "branch" | "worktreePath" | "pullRequests"
   > | null;
+  readonly latestAssistantTextByThreadId?: ReadonlyMap<ThreadId, string> | undefined;
 }): CoordinatorOverviewSummary {
   const byBucketMutable: Record<CoordinatorThreadBucket, CoordinatorOverviewRow[]> = {
     waiting_on_you: [],
@@ -636,6 +691,10 @@ export function deriveCoordinatorOverview(input: {
     const classification = classifyCoordinatorWorkerBucket({
       row,
       parentThread: input.parentThread,
+      latestAssistantText:
+        row.childThreadId !== null
+          ? (input.latestAssistantTextByThreadId?.get(row.childThreadId) ?? null)
+          : null,
     });
     const selection = row.subagent?.modelSelection ?? row.childShell?.modelSelection;
     const workerPullRequests = visiblePullRequestsOf(row.childShell);

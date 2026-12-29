@@ -73,6 +73,7 @@ import {
   readThreadShell,
   useDescendantSubagentShells,
   useHiddenThreadKeys,
+  useProjectLatestAssistantText,
   useProjects,
   useQuietThreadProjection,
   useQuietThreadShell,
@@ -258,6 +259,7 @@ function WorkerRowAction(props: {
 
 function CoordinatorWorkerRow(props: {
   readonly entry: CoordinatorOverviewRow;
+  readonly latestAssistantText?: string | null | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly currentThread: {
     readonly projectId: ProjectId;
@@ -329,6 +331,7 @@ function CoordinatorWorkerRow(props: {
         : null;
   const preview = formatCompactPreview(
     (subagent ? subagentDetailPreview(subagent) : null) ??
+      props.latestAssistantText ??
       (childShell?.latestVisibleMessage?.role === "assistant"
         ? childShell.latestVisibleMessage.text
         : null),
@@ -365,10 +368,10 @@ function CoordinatorWorkerRow(props: {
       ? trigger((intent) => props.onOpenSideThread(childThreadId, intent))
       : null;
   const canResolve =
-    entry.bucket === "ready_for_review" &&
     childThreadId !== null &&
     props.canOperate &&
-    primaryPullRequest?.snapshot?.state !== "open";
+    ((entry.bucket === "ready_for_review" && primaryPullRequest?.snapshot?.state !== "open") ||
+      (entry.bucket === "waiting_on_you" && childShell?.pendingRuntimeRequest === null));
   const hasActions = stopTarget !== null || childThreadId !== null;
   const updatedIso = !active && row.updatedAt ? DateTime.formatIso(row.updatedAt) : null;
 
@@ -1014,6 +1017,11 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
   const [collapsedSections, setCollapsedSections] = useState<Readonly<Record<string, boolean>>>({});
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
+  const latestAssistantTextByThreadId = useProjectLatestAssistantText(
+    environmentId,
+    currentThread?.projectId ?? null,
+    threadId,
+  );
   const projectShells = visibleThreadShells
     .filter(
       (shell) =>
@@ -1043,6 +1051,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
   const coordinatorOverview = deriveCoordinatorOverview({
     rows: mergedRows,
     parentThread: currentShell?.source ?? projection?.thread ?? null,
+    latestAssistantTextByThreadId,
   });
   const coordinatorArtifacts = deriveCoordinatorArtifacts({
     overview: coordinatorOverview,
@@ -1477,6 +1486,12 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
                               <CoordinatorWorkerRow
                                 key={entry.row.key}
                                 entry={entry}
+                                latestAssistantText={
+                                  entry.row.childThreadId !== null
+                                    ? (latestAssistantTextByThreadId.get(entry.row.childThreadId) ??
+                                      null)
+                                    : null
+                                }
                                 threadRef={threadRef}
                                 currentThread={currentThread}
                                 currentProject={
@@ -1527,6 +1542,13 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
                                 <CoordinatorWorkerRow
                                   key={entry.row.key}
                                   entry={entry}
+                                  latestAssistantText={
+                                    entry.row.childThreadId !== null
+                                      ? (latestAssistantTextByThreadId.get(
+                                          entry.row.childThreadId,
+                                        ) ?? null)
+                                      : null
+                                  }
                                   threadRef={threadRef}
                                   currentThread={currentThread}
                                   currentProject={

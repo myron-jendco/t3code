@@ -6,6 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
 import {
+  assistantTextAwaitsUserDecision,
   classifyCoordinatorWorkerBucket,
   classifyProjectContextEntries,
   deriveCoordinatorArtifacts,
@@ -231,6 +232,68 @@ describe("coordinatorOverview", () => {
     });
     assert.equal(
       classifyCoordinatorWorkerBucket({ row: visitedReport, parentThread: parent }).bucket,
+      "resolved",
+    );
+
+    const visitedUnsettledProjectThread = makeRow("mcp:uiux", {
+      status: "completed",
+      childShell: makeChildShell("mcp:uiux", {
+        branch: "main",
+        settledOverride: null,
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: ThreadId.make("mcp:uiux"),
+        } as never,
+        lastVisitedAt: DateTime.makeUnsafe("2026-12-29T01:19:08.338Z"),
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-12-29T01:19:08.290Z"),
+      }),
+    });
+    assert.equal(
+      classifyCoordinatorWorkerBucket({
+        row: visitedUnsettledProjectThread,
+        parentThread: parent,
+      }).bucket,
+      "ready_for_review",
+    );
+
+    const questionText =
+      '## Decision for the user\n**Which replacement should I use?**\n\nReply "use Neon directly" or "repair the tool".';
+    assert.equal(assistantTextAwaitsUserDecision(questionText), true);
+    assert.equal(
+      assistantTextAwaitsUserDecision(
+        "Finished audit. PR #12 is open.\n```ts\nconst x = a ? b : c;\n```",
+      ),
+      false,
+    );
+    const awaitingQuestion = classifyCoordinatorWorkerBucket({
+      row: visitedUnsettledProjectThread,
+      parentThread: parent,
+      latestAssistantText: questionText,
+    });
+    assert.equal(awaitingQuestion.bucket, "waiting_on_you");
+    assert.equal(awaitingQuestion.attentionKind, "user_input");
+
+    const settledQuestionThread = makeRow("mcp:uiux-resolved", {
+      status: "completed",
+      childShell: makeChildShell("mcp:uiux-resolved", {
+        branch: "main",
+        settledOverride: "settled",
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: ThreadId.make("mcp:uiux-resolved"),
+        } as never,
+        lastVisitedAt: DateTime.makeUnsafe("2026-12-29T01:25:00.000Z"),
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-12-29T01:19:08.290Z"),
+      }),
+    });
+    assert.equal(
+      classifyCoordinatorWorkerBucket({
+        row: settledQuestionThread,
+        parentThread: parent,
+        latestAssistantText: questionText,
+      }).bucket,
       "resolved",
     );
   });

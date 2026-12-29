@@ -14,6 +14,7 @@ import { cn } from "~/lib/utils";
 import {
   useDescendantSubagentShells,
   useHiddenThreadKeys,
+  useProjectLatestAssistantText,
   useQuietThreadProjection,
   useQuietThreadShell,
   useReopenedRemoteTasks,
@@ -42,6 +43,11 @@ export function CoordinatorHeaderStrip(props: {
   const [digestExpanded, setDigestExpanded] = useState(false);
 
   const currentProjectId = currentShell?.projectId ?? projection?.thread.projectId ?? null;
+  const latestAssistantTextByThreadId = useProjectLatestAssistantText(
+    environmentId,
+    currentProjectId,
+    threadId,
+  );
   const projectShells = visibleThreadShells
     .filter(
       (shell) =>
@@ -72,6 +78,7 @@ export function CoordinatorHeaderStrip(props: {
   const overview = deriveCoordinatorOverview({
     rows: mergedRows,
     parentThread: currentShell?.source ?? projection?.thread ?? null,
+    latestAssistantTextByThreadId,
   });
   const digest = deriveCoordinatorInboxDigest(overview);
 
