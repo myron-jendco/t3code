@@ -424,7 +424,7 @@ export function classifyCoordinatorWorkerBucket(input: {
   if (attentionKind !== null) {
     return { bucket: "waiting_on_you", attentionKind, primaryPullRequest };
   }
-  if (active) {
+  if (active || row.subtreeActive) {
     return { bucket: "working", attentionKind: null, primaryPullRequest };
   }
   if (landingPr !== null) {
@@ -619,8 +619,20 @@ export function deriveCoordinatorOverview(input: {
     );
   }
 
-  // Only top-level delegated rows appear in triage buckets; nested rows remain visible in tree order.
+  // Only top-level Coordinator threads (depth === 0) appear in triage buckets;
+  // nested sub-shards stay inside their parent thread while still contributing PR links.
   for (const row of input.rows) {
+    if (row.depth > 0) {
+      if (row.childShell !== null) {
+        registerPullRequests(
+          visiblePullRequestsOf(row.childShell),
+          row.childShell.id,
+          row.childShell.title,
+          false,
+        );
+      }
+      continue;
+    }
     const classification = classifyCoordinatorWorkerBucket({
       row,
       parentThread: input.parentThread,

@@ -267,6 +267,57 @@ describe("coordinatorOverview", () => {
     assert.equal(overview.byBucket.landing[0]?.effortLabel, "medium");
   });
 
+  it("excludes nested subagent grandchildren (depth > 0) from Coordinator triage buckets while keeping their PRs", () => {
+    const parentWorker = makeRow("slop-audit", {
+      depth: 0,
+      status: "completed",
+      childCount: 2,
+      childShell: makeChildShell("slop-audit", {
+        branch: "main",
+        lastVisitedAt: DateTime.makeUnsafe("2026-12-29T00:24:00.000Z"),
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-12-29T00:34:00.000Z"),
+      }),
+    });
+    const nestedShard1 = makeRow("review-s08", {
+      depth: 1,
+      parentThreadId: ThreadId.make("slop-audit"),
+      status: "completed",
+      childShell: makeChildShell("review-s08", {
+        branch: "main",
+        lastVisitedAt: null,
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-12-29T00:30:00.000Z"),
+        pullRequests: [makePrLink(99, "open")],
+      }),
+    });
+    const nestedShard2 = makeRow("challenge-b12", {
+      depth: 1,
+      parentThreadId: ThreadId.make("slop-audit"),
+      status: "completed",
+      childShell: makeChildShell("challenge-b12", {
+        branch: "main",
+        lastVisitedAt: null,
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-12-29T00:32:00.000Z"),
+      }),
+    });
+
+    const overview = deriveCoordinatorOverview({
+      parentThread: {
+        id: ThreadId.make("coord-1"),
+        title: "Coordinator",
+        branch: "main",
+        worktreePath: null,
+        pullRequests: [],
+      },
+      rows: [parentWorker, nestedShard1, nestedShard2],
+    });
+
+    assert.equal(overview.totalCount, 1);
+    assert.equal(overview.counts.ready_for_review, 1);
+    assert.equal(overview.rows[0]?.row.childThreadId, ThreadId.make("slop-audit"));
+    assert.equal(overview.pullRequests.length, 1);
+    assert.equal(overview.pullRequests[0]?.link.number, 99);
+  });
+
   it("maps live server providers into the Model Router worker pool", () => {
     const pool = resolveCoordinatorWorkerPool([
       {
