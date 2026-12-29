@@ -18,6 +18,8 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectOrder: [],
     sidebarProjectScopeKeys: [],
     sidebarExcludedEnvironmentIds: [],
+    sidebarProjectsOnly: true,
+    coordinatorNotificationPresetByProjectKey: {},
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
@@ -79,6 +81,10 @@ describe("parsePersistedState", () => {
         invalid: "not-a-date",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
+      coordinatorNotificationPresetByProjectKey: {
+        "local:proj-1": "needs_input",
+        "local:proj-invalid": "not-a-preset" as never,
+      },
     });
 
     expect(parsed).toEqual({
@@ -92,6 +98,10 @@ describe("parsePersistedState", () => {
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       sidebarExcludedEnvironmentIds: ["studio", "offline-host"],
+      sidebarProjectsOnly: true,
+      coordinatorNotificationPresetByProjectKey: {
+        "local:proj-1": "needs_input",
+      },
       pullRequestMergeMethod: "merge",
     });
   });
@@ -218,6 +228,8 @@ describe("uiStateStore persistence", () => {
       sidebarProjectScopeKeys: [],
       sidebarProjectScopeKey: null,
       sidebarExcludedEnvironmentIds: ["studio"],
+      sidebarProjectsOnly: true,
+      coordinatorNotificationPresetByProjectKey: {},
       pullRequestMergeMethod: "merge",
     });
     expect(parsePersistedState(persisted)).toEqual({

@@ -9,6 +9,7 @@ import { T, useGT } from "gt-react";
 import {
   FolderPlusIcon,
   LayersIcon,
+  ListIcon,
   PinIcon,
   PlusIcon,
   SearchIcon,
@@ -24,6 +25,7 @@ import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { cn } from "~/lib/utils";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "~/threadRoutes";
+import { useUiStateStore } from "~/uiStateStore";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -139,6 +141,7 @@ export function CoordinatorProjectsSidebar() {
   const handleNewThread = useNewThreadHandler();
   const projects = useProjects();
   const threads = useVisibleThreadShells();
+  const setSidebarProjectsOnly = useUiStateStore((state) => state.setSidebarProjectsOnly);
   const [searchQuery, setSearchQuery] = useState("");
 
   const routeTarget = resolveThreadRouteTarget(routeParams);
@@ -252,6 +255,21 @@ export function CoordinatorProjectsSidebar() {
                     onClick={openAddProject}
                   >
                     <FolderPlusIcon className="size-4" />
+                  </Button>
+                }
+              />
+              <SharedTooltipTrigger
+                label={gt`Show all threads in sidebar`}
+                render={
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost-muted"
+                    data-sidebar-mode-toggle="threads"
+                    aria-label={gt`Show all threads in sidebar`}
+                    onClick={() => setSidebarProjectsOnly(false)}
+                  >
+                    <ListIcon className="size-4" />
                   </Button>
                 }
               />

@@ -1,13 +1,22 @@
 import {
+  DEFAULT_COORDINATOR_NOTIFICATION_PRESET,
   deriveCoordinatorInboxDigest,
   deriveCoordinatorOverview,
   mergeCoordinatorProjectThreads,
+  type CoordinatorNotificationPreset,
 } from "@t3tools/client-runtime/state/coordinator-overview";
 import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
-import { ChevronDownIcon, LayersIcon, PanelRightIcon } from "lucide-react";
+import {
+  BellIcon,
+  BellOffIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  LayersIcon,
+  PanelRightIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -21,7 +30,9 @@ import {
   useVisibleThreadShells,
 } from "~/state/entities";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { useUiStateStore } from "~/uiStateStore";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { CoordinatorInboxDigestContent } from "./CoordinatorInboxDigest";
 
 export function CoordinatorHeaderStrip(props: {
@@ -43,6 +54,16 @@ export function CoordinatorHeaderStrip(props: {
   const [digestExpanded, setDigestExpanded] = useState(false);
 
   const currentProjectId = currentShell?.projectId ?? projection?.thread.projectId ?? null;
+  const projectKey = currentProjectId !== null ? `${environmentId}:${currentProjectId}` : null;
+  const notificationPreset = useUiStateStore((state) =>
+    projectKey === null
+      ? DEFAULT_COORDINATOR_NOTIFICATION_PRESET
+      : (state.coordinatorNotificationPresetByProjectKey[projectKey] ??
+        DEFAULT_COORDINATOR_NOTIFICATION_PRESET),
+  );
+  const setNotificationPreset = useUiStateStore((state) => state.setCoordinatorNotificationPreset);
+  const osNotificationsDenied =
+    typeof Notification !== "undefined" && Notification.permission === "denied";
   const latestAssistantTextByThreadId = useProjectLatestAssistantText(
     environmentId,
     currentProjectId,
@@ -165,6 +186,90 @@ export function CoordinatorHeaderStrip(props: {
               />
             </button>
           )}
+
+          {projectKey !== null ? (
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Project notifications`}
+                    data-coordinator-notifications-trigger=""
+                  />
+                }
+              >
+                {notificationPreset === "nothing" ? (
+                  <BellOffIcon aria-hidden className="size-3.5 text-muted-foreground/75" />
+                ) : (
+                  <BellIcon
+                    aria-hidden
+                    className={cn(
+                      "size-3.5",
+                      osNotificationsDenied ? "text-warning" : "text-muted-foreground",
+                    )}
+                  />
+                )}
+              </MenuTrigger>
+              <MenuPopup align="end" className="min-w-56">
+                {(
+                  [
+                    {
+                      id: "all" as CoordinatorNotificationPreset,
+                      label: gt`All new messages`,
+                      detail: gt`Includes replies in every worker thread`,
+                    },
+                    {
+                      id: "coordinator_and_threads" as CoordinatorNotificationPreset,
+                      label: gt`Coordinator and threads`,
+                      detail: gt`Main chat and any worker that needs you`,
+                    },
+                    {
+                      id: "coordinator_only" as CoordinatorNotificationPreset,
+                      label: gt`Coordinator only`,
+                      detail: gt`Only updates in the Coordinator chat`,
+                    },
+                    {
+                      id: "needs_input" as CoordinatorNotificationPreset,
+                      label: gt`Needs your input`,
+                      detail: gt`Only questions, approvals, and errors`,
+                    },
+                    {
+                      id: "nothing" as CoordinatorNotificationPreset,
+                      label: gt`Nothing`,
+                      detail: gt`Mute alerts for this project`,
+                    },
+                  ] as const
+                ).map((option) => (
+                  <MenuItem
+                    key={option.id}
+                    onClick={() => setNotificationPreset(projectKey, option.id)}
+                  >
+                    <div className="flex w-full items-start gap-2 py-0.5">
+                      <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">
+                        {notificationPreset === option.id ? (
+                          <CheckIcon aria-hidden className="size-3.5 text-primary" />
+                        ) : null}
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="font-medium text-xs text-foreground">{option.label}</span>
+                        <span className="text-2xs text-muted-foreground">{option.detail}</span>
+                      </span>
+                    </div>
+                  </MenuItem>
+                ))}
+                {osNotificationsDenied ? (
+                  <>
+                    <MenuSeparator />
+                    <div className="px-2.5 py-1.5 text-2xs text-warning">
+                      <T>Browser or OS notifications are currently blocked for this site.</T>
+                    </div>
+                  </>
+                ) : null}
+              </MenuPopup>
+            </Menu>
+          ) : null}
 
           <Button
             type="button"

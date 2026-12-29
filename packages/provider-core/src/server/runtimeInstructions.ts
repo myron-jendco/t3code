@@ -24,8 +24,10 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace"> | undefined;
+  /** Adds the folder list of a multi-folder thread and any pinned project context files. */
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace" | "pinnedContextFiles">
+    | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -76,34 +78,74 @@ function folderLabel(name: string): string {
 const folderPath = (value: string) =>
   value.replaceAll(LINE_BREAKING, "?").replaceAll("<", "‹").replaceAll(">", "›");
 
-/** Lists a multi-folder thread's folders. Empty for single-folder threads, so their text is unchanged. */
+/** Lists a multi-folder thread's folders and any server-persisted pinned project context files. */
 export function buildWorkspaceInstructions(
-  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace" | "pinnedContextFiles">,
 ): string {
+  const sections: Array<string> = [];
   const workspace = runtimePolicy.workspace;
-  if (workspace === undefined || workspace.folders.length === 0) return "";
-  const head = [
-    "<workspace_folders>",
-    "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately.",
-    ...(runtimePolicy.cwd === null
-      ? []
-      : [`- Your working directory: ${folderPath(runtimePolicy.cwd)}`]),
-  ];
-  const tail = ["</workspace_folders>"];
-  const entries = workspace.folders.map(
-    (folder) =>
-      `- ${folderLabel(folder.name)} (${folder.isGitRepository ? "Git repository" : "folder"}): ${folderPath(folder.path)}`,
-  );
-  // Reserve room for the line that counts folders left out.
-  let budget = WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength([...head, ...tail].join("\n")) - 32;
-  const shown: Array<string> = [];
-  for (const entry of entries) {
-    budget -= byteLength(entry) + 1;
-    if (budget < 0) break;
-    shown.push(entry);
+  if (workspace !== undefined && workspace.folders.length > 0) {
+    const head = [
+      "<workspace_folders>",
+      "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately.",
+      ...(runtimePolicy.cwd === null
+        ? []
+        : [`- Your working directory: ${folderPath(runtimePolicy.cwd)}`]),
+    ];
+    const tail = ["</workspace_folders>"];
+    const entries = workspace.folders.map(
+      (folder) =>
+        `- ${folderLabel(folder.name)} (${folder.isGitRepository ? "Git repository" : "folder"}): ${folderPath(folder.path)}`,
+    );
+    // Reserve room for the line that counts folders left out.
+    let budget = WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength([...head, ...tail].join("\n")) - 32;
+    const shown: Array<string> = [];
+    for (const entry of entries) {
+      budget -= byteLength(entry) + 1;
+      if (budget < 0) break;
+      shown.push(entry);
+    }
+    const hidden = entries.length - shown.length;
+    sections.push(
+      [...head, ...shown, ...(hidden > 0 ? [`- Not listed: ${hidden} more`] : []), ...tail].join(
+        "\n",
+      ),
+    );
   }
-  const hidden = entries.length - shown.length;
-  return [...head, ...shown, ...(hidden > 0 ? [`- Not listed: ${hidden} more`] : []), ...tail].join(
-    "\n",
-  );
+
+  const pinnedFiles = (runtimePolicy.pinnedContextFiles ?? [])
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  if (pinnedFiles.length > 0) {
+    const usedBytes = sections.reduce((sum, block) => sum + byteLength(block) + 2, 0);
+    const head = [
+      "<pinned_project_context>",
+      "The user pinned these project reference files in Coordinator Context. Read relevant ones and cite paths in delegated worker briefs:",
+    ];
+    const tail = ["</pinned_project_context>"];
+    let budget =
+      WORKSPACE_INSTRUCTIONS_MAX_BYTES - usedBytes - byteLength([...head, ...tail].join("\n")) - 32;
+    if (budget > 0) {
+      const shown: Array<string> = [];
+      for (const file of pinnedFiles) {
+        const line = `- ${folderPath(file)}`;
+        budget -= byteLength(line) + 1;
+        if (budget < 0) break;
+        shown.push(line);
+      }
+      if (shown.length > 0) {
+        const hidden = pinnedFiles.length - shown.length;
+        sections.push(
+          [
+            ...head,
+            ...shown,
+            ...(hidden > 0 ? [`- Not listed: ${hidden} more`] : []),
+            ...tail,
+          ].join("\n"),
+        );
+      }
+    }
+  }
+
+  return sections.join("\n\n");
 }

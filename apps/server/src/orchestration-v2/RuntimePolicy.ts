@@ -200,23 +200,30 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           );
         // A GitHub token set on the provider instance itself names who that agent is.
-        const readEnvironment = serverSettings.getSettings.pipe(
-          Effect.map((settings) =>
-            (settings.providerInstances[input.modelSelection.instanceId]?.environment ?? []).some(
-              (variable) => variable.name === "GH_TOKEN" || variable.name === "GITHUB_TOKEN",
-            ),
-          ),
-          Effect.orElseSucceed(() => false),
-          Effect.flatMap((instanceSetsToken) =>
-            instanceSetsToken ? Effect.succeed({}) : agentEnvironment.forCheckout(cwd),
-          ),
+        const readSettingsAndEnvironment = serverSettings.getSettings.pipe(
+          Effect.orElseSucceed(() => null),
+          Effect.flatMap((settings) => {
+            const pinnedContextFiles =
+              settings?.projectSettingsOverrides[input.thread.projectId]
+                ?.coordinatorPinnedContextFiles ?? [];
+            const instanceSetsToken = (
+              settings?.providerInstances[input.modelSelection.instanceId]?.environment ?? []
+            ).some((variable) => variable.name === "GH_TOKEN" || variable.name === "GITHUB_TOKEN");
+            return (
+              instanceSetsToken
+                ? Effect.succeed({} as Record<string, never>)
+                : agentEnvironment.forCheckout(cwd)
+            ).pipe(Effect.map((environment) => ({ environment, pinnedContextFiles })));
+          }),
         );
-        const [workspace, environment] = yield* Effect.all([readWorkspace, readEnvironment], {
-          concurrency: 2,
-        });
+        const [workspace, { environment, pinnedContextFiles }] = yield* Effect.all(
+          [readWorkspace, readSettingsAndEnvironment],
+          { concurrency: 2 },
+        );
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          ...(pinnedContextFiles.length === 0 ? {} : { pinnedContextFiles }),
           ...(Object.keys(environment).length === 0 ? {} : { environment }),
         });
       }),

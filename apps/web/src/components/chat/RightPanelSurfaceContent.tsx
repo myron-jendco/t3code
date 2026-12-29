@@ -109,6 +109,7 @@ interface RightPanelSurfaceContentProps {
   readonly onOpenDiff?: (() => void) | undefined;
   readonly onOpenFiles?: (() => void) | undefined;
   readonly onOpenTerminal?: (() => void) | undefined;
+  readonly onOpenBrowser?: (() => void) | undefined;
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?:
     | ((surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>) => void)
@@ -420,6 +421,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           onOpenDiff={props.onOpenDiff}
           onOpenFiles={props.onOpenFiles}
           onOpenTerminal={props.onOpenTerminal}
+          onOpenBrowser={props.onOpenBrowser}
         />
       ) : (
         <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />

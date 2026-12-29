@@ -31,6 +31,7 @@ import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
+import { useUiStateStore } from "../uiStateStore";
 import { cn, isMacPlatform } from "../lib/utils";
 import { readPagePanelRef } from "../state/pagePanel";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -478,9 +479,12 @@ export function AppSidebarLayout({
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
   } as CSSProperties;
-  const sidebarLabel = gt`Projects`;
+  const sidebarProjectsOnly = useUiStateStore((state) => state.sidebarProjectsOnly);
+  const sidebarLabel = sidebarProjectsOnly ? gt`Projects` : gt`Threads`;
   const sidebarArea = workspaceAreaProps("sidebar", 0, sidebarLabel);
-  const threadSidebar = <ThreadSidebar routeReveal={sidebarRouteReveal} projectsOnly />;
+  const threadSidebar = (
+    <ThreadSidebar routeReveal={sidebarRouteReveal} projectsOnly={sidebarProjectsOnly} />
+  );
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>

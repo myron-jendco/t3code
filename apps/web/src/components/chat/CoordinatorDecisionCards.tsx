@@ -16,10 +16,23 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { CheckIcon, ChevronRightIcon, CornerDownRightIcon, ShieldAlertIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  CornerDownRightIcon,
+  KeyRoundIcon,
+  SendHorizontalIcon,
+  ShieldAlertIcon,
+} from "lucide-react";
 import { useState } from "react";
 
-import { cn } from "~/lib/utils";
+import { cn, newMessageId } from "~/lib/utils";
+import {
+  useProjectWorkerInspection,
+  useQuietThreadShell,
+  type ProjectWorkerConversationalQuestion,
+  type ProjectWorkerPendingAction,
+} from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 import {
   childThreadApprovalsAtom,
@@ -32,7 +45,10 @@ import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { Button } from "../ui/button";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
+import { HandoffRequestCard } from "./HandoffRequestCard";
+import { LinkRequestCard } from "./LinkRequestCard";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
+import { SecretRequestCard } from "./SecretRequestCard";
 
 const OPTION_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -318,9 +334,216 @@ function CoordinatorApprovalDecisionCard(props: {
   );
 }
 
+function CoordinatorWorkerPendingActionCard(props: {
+  readonly entry: ProjectWorkerPendingAction;
+  readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
+}) {
+  const gt = useGT();
+  const { entry } = props;
+  const title = formatSubagentDisplayTitle(entry.threadTitle);
+
+  return (
+    <section
+      data-coordinator-decision-card={entry.item.type}
+      aria-label={gt`Action requested by ${{ title }}`}
+      className="rounded-xl border border-border/80 bg-card/95 p-3 shadow-xs"
+    >
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => props.onOpenThread(entry.threadId, entry.environmentId)}
+          className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 text-left text-2xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <CornerDownRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/75" />
+          <KeyRoundIcon aria-hidden className="size-3 shrink-0 text-warning" />
+          <span className="truncate font-medium text-foreground/90">{title}</span>
+        </button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          onClick={() => props.onOpenThread(entry.threadId, entry.environmentId)}
+        >
+          <T>View thread</T>
+          <ChevronRightIcon aria-hidden className="size-3" />
+        </Button>
+      </div>
+
+      {entry.item.type === "secret_request" ? (
+        <SecretRequestCard
+          environmentId={entry.environmentId}
+          item={entry.item}
+          visibility="local"
+        />
+      ) : entry.item.type === "link_request" ? (
+        <LinkRequestCard environmentId={entry.environmentId} item={entry.item} visibility="local" />
+      ) : entry.item.type === "handoff_request" ? (
+        <HandoffRequestCard
+          environmentId={entry.environmentId}
+          item={entry.item}
+          visibility="local"
+        />
+      ) : (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+          <span className="min-w-0 flex-1">{entry.item.message}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => props.onOpenThread(entry.threadId, entry.environmentId)}
+          >
+            <T>View thread</T>
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CoordinatorConversationalQuestionCard(props: {
+  readonly entry: ProjectWorkerConversationalQuestion;
+  readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
+  readonly onSkip: (key: string) => void;
+}) {
+  const gt = useGT();
+  const { entry } = props;
+  const canRespond = useEnvironmentScope(entry.environmentId, AuthOrchestrationOperateScope);
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
+    reportFailure: false,
+  });
+  const [replyText, setReplyText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const title = formatSubagentDisplayTitle(entry.threadTitle);
+  const modelName = formatModelSlugName(entry.modelSelection.model);
+  const effort = extractModelSelectionEffort(entry.modelSelection);
+
+  const sendReply = async () => {
+    const trimmed = replyText.trim();
+    if (!canRespond || sending || trimmed.length === 0) return;
+    setSending(true);
+    setError(null);
+    const createdAt = new Date().toISOString();
+    const result = await startTurn({
+      environmentId: entry.environmentId,
+      input: {
+        threadId: entry.threadId,
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text: trimmed,
+          attachments: [],
+        },
+        modelSelection: entry.modelSelection,
+        runtimeMode: entry.runtimeMode,
+        interactionMode: "default",
+        createdAt,
+      },
+    });
+    setSending(false);
+    if (result._tag === "Success") {
+      setReplyText("");
+      setSent(true);
+    } else if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setError(
+        failure instanceof Error ? failure.message : gt`Failed to send decision to worker thread.`,
+      );
+    }
+  };
+
+  if (sent) return null;
+
+  return (
+    <section
+      data-coordinator-decision-card="conversational-question"
+      aria-label={gt`Decision requested by ${{ title }}`}
+      className="rounded-xl border border-border/80 bg-card/95 p-3 shadow-xs"
+    >
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => props.onOpenThread(entry.threadId, entry.environmentId)}
+          className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 text-left text-2xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <CornerDownRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/75" />
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
+          <span className="truncate font-medium text-foreground/90">{title}</span>
+          {modelName ? (
+            <span className="hidden shrink-0 text-muted-foreground/80 sm:inline">
+              {effort ? `· ${modelName} (${effort})` : `· ${modelName}`}
+            </span>
+          ) : null}
+        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost-muted"
+            size="xs"
+            onClick={() => props.onSkip(entry.key)}
+          >
+            <T>Skip</T>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => props.onOpenThread(entry.threadId, entry.environmentId)}
+          >
+            <T>View thread</T>
+            <ChevronRightIcon aria-hidden className="size-3" />
+          </Button>
+        </div>
+      </div>
+
+      <p className="mb-2.5 whitespace-pre-wrap text-foreground text-xs leading-relaxed">
+        {entry.excerpt}
+      </p>
+
+      {canRespond ? (
+        <form
+          className="flex items-center gap-1.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void sendReply();
+          }}
+        >
+          <input
+            type="text"
+            value={replyText}
+            onChange={(event) => setReplyText(event.currentTarget.value)}
+            placeholder={gt`Reply directly to this thread…`}
+            aria-label={gt`Reply directly to this thread…`}
+            disabled={sending}
+            className="h-7.5 min-w-0 flex-1 rounded-md border border-border/70 bg-background/80 px-2.5 text-xs text-foreground placeholder:text-muted-foreground/75 focus:border-ring/60 focus:outline-hidden"
+          />
+          <Button
+            type="submit"
+            size="xs"
+            variant="secondary"
+            disabled={sending || replyText.trim().length === 0}
+          >
+            <SendHorizontalIcon aria-hidden className="size-3" />
+            <T>Reply</T>
+          </Button>
+        </form>
+      ) : null}
+
+      {error !== null ? (
+        <p role="alert" className="mt-2 text-2xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 /**
- * Surfaces pending worker decisions (structured questions and approvals) directly inside the
- * Coordinator conversation, styled like Claude Projects (Beta) inline decision cards.
+ * Surfaces pending worker decisions (structured questions, approvals, secret/link/handoff/MCP
+ * prompts, and conversational worker questions with inline quick-reply) directly inside the
+ * Coordinator conversation.
  */
 export function CoordinatorDecisionCards(props: {
   readonly threadRef: ScopedThreadRef | null;
@@ -328,7 +551,21 @@ export function CoordinatorDecisionCards(props: {
 }) {
   const approvals = useAtomValue(childThreadApprovalsAtom(props.threadRef));
   const userInputs = useAtomValue(childThreadUserInputsAtom(props.threadRef));
+  const currentShell = useQuietThreadShell(props.threadRef);
+  const workerInspection = useProjectWorkerInspection(
+    props.threadRef?.environmentId ?? null,
+    currentShell?.projectId ?? null,
+    props.threadRef?.threadId ?? null,
+  );
   const [skippedKeys, setSkippedKeys] = useState<ReadonlySet<string>>(() => new Set());
+
+  const skipKey = (key: string) => {
+    setSkippedKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
 
   const visibleUserInputs = userInputs.filter(
     (entry) =>
@@ -336,7 +573,22 @@ export function CoordinatorDecisionCards(props: {
         `${entry.thread.environmentId}:${entry.thread.threadId}:${entry.userInput.requestId}`,
       ),
   );
-  if (approvals.length === 0 && visibleUserInputs.length === 0) return null;
+  const structuredThreadIds = new Set<ThreadId>([
+    ...approvals.map((entry) => entry.thread.threadId),
+    ...userInputs.map((entry) => entry.thread.threadId),
+  ]);
+  const visibleConversationalQuestions = workerInspection.conversationalQuestions.filter(
+    (entry) => !skippedKeys.has(entry.key) && !structuredThreadIds.has(entry.threadId),
+  );
+
+  if (
+    approvals.length === 0 &&
+    visibleUserInputs.length === 0 &&
+    workerInspection.pendingActions.length === 0 &&
+    visibleConversationalQuestions.length === 0
+  ) {
+    return null;
+  }
 
   return (
     <div
@@ -348,13 +600,7 @@ export function CoordinatorDecisionCards(props: {
           key={`${entry.thread.environmentId}:${entry.thread.threadId}:${entry.userInput.requestId}`}
           entry={entry}
           onOpenThread={props.onOpenThread}
-          onSkip={(key) => {
-            setSkippedKeys((prev) => {
-              const next = new Set(prev);
-              next.add(key);
-              return next;
-            });
-          }}
+          onSkip={skipKey}
         />
       ))}
       {approvals.map((entry) => (
@@ -362,6 +608,21 @@ export function CoordinatorDecisionCards(props: {
           key={`${entry.thread.environmentId}:${entry.thread.threadId}:${entry.approval.requestId}`}
           entry={entry}
           onOpenThread={props.onOpenThread}
+        />
+      ))}
+      {workerInspection.pendingActions.map((entry) => (
+        <CoordinatorWorkerPendingActionCard
+          key={entry.key}
+          entry={entry}
+          onOpenThread={props.onOpenThread}
+        />
+      ))}
+      {visibleConversationalQuestions.map((entry) => (
+        <CoordinatorConversationalQuestionCard
+          key={entry.key}
+          entry={entry}
+          onOpenThread={props.onOpenThread}
+          onSkip={skipKey}
         />
       ))}
     </div>

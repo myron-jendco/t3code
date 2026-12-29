@@ -2,6 +2,10 @@ import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { msg } from "gt-react";
+import {
+  assistantTextAwaitsUserDecision,
+  extractAssistantDecisionExcerpt,
+} from "@t3tools/client-runtime/state/coordinator-overview";
 import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import type {
@@ -11,6 +15,7 @@ import type {
   EnvironmentThreadOutline,
   EnvironmentThreadStructure,
   ThreadStructure,
+  ThreadStructureTurnItem,
   ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/shell";
 import {
@@ -39,6 +44,7 @@ import type {
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -749,15 +755,95 @@ function assistantTextMapsEqual(
   return true;
 }
 
+export type ProjectWorkerPendingTurnItem =
+  | Extract<ThreadStructureTurnItem, { readonly type: "secret_request" }>
+  | Extract<ThreadStructureTurnItem, { readonly type: "link_request" }>
+  | Extract<ThreadStructureTurnItem, { readonly type: "handoff_request" }>
+  | Extract<ThreadStructureTurnItem, { readonly type: "system_notice" }>;
+
+export interface ProjectWorkerPendingAction {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly threadTitle: string;
+  readonly modelSelection: ModelSelection;
+  readonly item: ProjectWorkerPendingTurnItem;
+}
+
+export interface ProjectWorkerConversationalQuestion {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly threadTitle: string;
+  readonly modelSelection: ModelSelection;
+  readonly runtimeMode: RuntimeMode;
+  readonly excerpt: string;
+  readonly latestMessageText: string;
+}
+
+export interface ProjectWorkerInspection {
+  readonly latestAssistantTextByThreadId: ReadonlyMap<ThreadId, string>;
+  readonly workerTurnItemsByThreadId: ReadonlyMap<ThreadId, ReadonlyArray<ThreadStructureTurnItem>>;
+  readonly pendingActions: ReadonlyArray<ProjectWorkerPendingAction>;
+  readonly conversationalQuestions: ReadonlyArray<ProjectWorkerConversationalQuestion>;
+}
+
+const EMPTY_PROJECT_WORKER_INSPECTION: ProjectWorkerInspection = {
+  latestAssistantTextByThreadId: EMPTY_ASSISTANT_TEXT_MAP,
+  workerTurnItemsByThreadId: new Map(),
+  pendingActions: [],
+  conversationalQuestions: [],
+};
+const EMPTY_PROJECT_WORKER_INSPECTION_ATOM = Atom.make(EMPTY_PROJECT_WORKER_INSPECTION);
+
+function workerTurnItemsMapsEqual(
+  left: ReadonlyMap<ThreadId, ReadonlyArray<ThreadStructureTurnItem>>,
+  right: ReadonlyMap<ThreadId, ReadonlyArray<ThreadStructureTurnItem>>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [key, value] of left) {
+    if (right.get(key) !== value) return false;
+  }
+  return true;
+}
+
+function projectWorkerInspectionEqual(
+  left: ProjectWorkerInspection,
+  right: ProjectWorkerInspection,
+): boolean {
+  if (
+    !assistantTextMapsEqual(
+      left.latestAssistantTextByThreadId,
+      right.latestAssistantTextByThreadId,
+    ) ||
+    !workerTurnItemsMapsEqual(left.workerTurnItemsByThreadId, right.workerTurnItemsByThreadId) ||
+    left.pendingActions.length !== right.pendingActions.length ||
+    left.conversationalQuestions.length !== right.conversationalQuestions.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < left.pendingActions.length; i += 1) {
+    const a = left.pendingActions[i]!;
+    const b = right.pendingActions[i]!;
+    if (a.key !== b.key || a.item !== b.item || a.threadTitle !== b.threadTitle) return false;
+  }
+  for (let i = 0; i < left.conversationalQuestions.length; i += 1) {
+    const a = left.conversationalQuestions[i]!;
+    const b = right.conversationalQuestions[i]!;
+    if (a.key !== b.key || a.excerpt !== b.excerpt || a.threadTitle !== b.threadTitle) return false;
+  }
+  return true;
+}
+
 const MAX_PROJECT_ASSISTANT_TEXT_THREADS = 20;
 
-const projectLatestAssistantTextAtomFamily = Atom.family((key: string) => {
+const projectWorkerInspectionAtomFamily = Atom.family((key: string) => {
   const [rawEnvironmentId = "", rawProjectId = "", rawCoordinatorThreadId = ""] = key.split("\0");
   const environmentId = rawEnvironmentId as EnvironmentId;
   const projectId = rawProjectId as ProjectId;
   const coordinatorThreadId =
     rawCoordinatorThreadId.length > 0 ? (rawCoordinatorThreadId as ThreadId) : null;
-  return Atom.make((get) => {
+  return Atom.make((get): ProjectWorkerInspection => {
     const shells = get(environmentThreadShells.environmentThreadsAtom(environmentId));
     const candidates = shells
       .filter((shell) => {
@@ -765,15 +851,6 @@ const projectLatestAssistantTextAtomFamily = Atom.family((key: string) => {
         if (shell.archivedAt !== null || shell.settledOverride === "settled") return false;
         if (shell.lineage.sideChat === true) return false;
         if (coordinatorThreadId !== null && shell.id === coordinatorThreadId) return false;
-        if (shell.pendingRuntimeRequest !== null) return false;
-        if (
-          shell.status === "running" ||
-          shell.status === "starting" ||
-          shell.status === "queued" ||
-          shell.status === "preparing"
-        ) {
-          return false;
-        }
         if (
           shell.lineage.relationshipToParent === "subagent" &&
           (coordinatorThreadId === null || shell.lineage.parentThreadId !== coordinatorThreadId)
@@ -784,28 +861,132 @@ const projectLatestAssistantTextAtomFamily = Atom.family((key: string) => {
       })
       .toSorted((a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt))
       .slice(0, MAX_PROJECT_ASSISTANT_TEXT_THREADS);
-    const map = new Map<ThreadId, string>();
+
+    const latestAssistantTextByThreadId = new Map<ThreadId, string>();
+    const workerTurnItemsByThreadId = new Map<ThreadId, ReadonlyArray<ThreadStructureTurnItem>>();
+    const pendingActions: ProjectWorkerPendingAction[] = [];
+    const conversationalQuestions: ProjectWorkerConversationalQuestion[] = [];
+
     for (const shell of candidates) {
       const detail = get(
         environmentThreadDetails.quietThreadAtom({ environmentId, threadId: shell.id }),
       );
-      const messages = detail?.projection?.messages;
-      if (!messages || messages.length === 0) continue;
+      const projection = detail?.projection;
+      if (!projection) continue;
+
+      if (projection.turnItems.length > 0) {
+        workerTurnItemsByThreadId.set(shell.id, projection.turnItems);
+        for (const item of projection.turnItems) {
+          if (item.type === "secret_request" && item.secretStatus === "pending") {
+            pendingActions.push({
+              key: `${environmentId}:${shell.id}:secret:${item.id}`,
+              environmentId,
+              threadId: shell.id,
+              threadTitle: shell.title,
+              modelSelection: shell.modelSelection,
+              item,
+            });
+          } else if (item.type === "link_request" && item.linkStatus === "pending") {
+            pendingActions.push({
+              key: `${environmentId}:${shell.id}:link:${item.id}`,
+              environmentId,
+              threadId: shell.id,
+              threadTitle: shell.title,
+              modelSelection: shell.modelSelection,
+              item,
+            });
+          } else if (item.type === "handoff_request" && item.handoffStatus === "pending") {
+            pendingActions.push({
+              key: `${environmentId}:${shell.id}:handoff:${item.id}`,
+              environmentId,
+              threadId: shell.id,
+              threadTitle: shell.title,
+              modelSelection: shell.modelSelection,
+              item,
+            });
+          } else if (
+            item.type === "system_notice" &&
+            item.mcpSignIn !== undefined &&
+            item.status === "running"
+          ) {
+            pendingActions.push({
+              key: `${environmentId}:${shell.id}:mcp-signin:${item.id}`,
+              environmentId,
+              threadId: shell.id,
+              threadTitle: shell.title,
+              modelSelection: shell.modelSelection,
+              item,
+            });
+          }
+        }
+      }
+
+      const isActive =
+        shell.status === "running" ||
+        shell.status === "starting" ||
+        shell.status === "queued" ||
+        shell.status === "preparing";
+      if (isActive || shell.pendingRuntimeRequest !== null) continue;
+
+      const messages = projection.messages;
+      if (messages.length === 0) continue;
       for (let index = messages.length - 1; index >= 0; index -= 1) {
         const message = messages[index];
         if (!message || message.role === "system") continue;
         if (message.role === "assistant" && message.text.trim().length > 0) {
-          map.set(shell.id, message.text);
+          latestAssistantTextByThreadId.set(shell.id, message.text);
+          if (assistantTextAwaitsUserDecision(message.text)) {
+            conversationalQuestions.push({
+              key: `${environmentId}:${shell.id}:question:${message.id}`,
+              environmentId,
+              threadId: shell.id,
+              threadTitle: shell.title,
+              modelSelection: shell.modelSelection,
+              runtimeMode: shell.runtimeMode,
+              excerpt: extractAssistantDecisionExcerpt(message.text),
+              latestMessageText: message.text,
+            });
+          }
         }
         break;
       }
     }
-    return map as ReadonlyMap<ThreadId, string>;
+
+    return {
+      latestAssistantTextByThreadId,
+      workerTurnItemsByThreadId,
+      pendingActions,
+      conversationalQuestions,
+    };
   }).pipe(
-    Atom.withEquality(assistantTextMapsEqual),
-    Atom.withLabel(`web-project-latest-assistant-text:${key}`),
+    Atom.withEquality(projectWorkerInspectionEqual),
+    Atom.withLabel(`web-project-worker-inspection:${key}`),
   );
 });
+
+const projectLatestAssistantTextAtomFamily = Atom.family((key: string) =>
+  Atom.make(
+    (get) => get(projectWorkerInspectionAtomFamily(key)).latestAssistantTextByThreadId,
+  ).pipe(
+    Atom.withEquality(assistantTextMapsEqual),
+    Atom.withLabel(`web-project-latest-assistant-text:${key}`),
+  ),
+);
+
+/** Bounded inspection of unsettled project worker threads: latest assistant replies, turn items for artifacts, pending secret/link/handoff/MCP cards, and conversational questions. */
+export function useProjectWorkerInspection(
+  environmentId: EnvironmentId | null,
+  projectId: ProjectId | null,
+  coordinatorThreadId: ThreadId | null = null,
+): ProjectWorkerInspection {
+  return useAtomValue(
+    environmentId === null || projectId === null
+      ? EMPTY_PROJECT_WORKER_INSPECTION_ATOM
+      : projectWorkerInspectionAtomFamily(
+          `${environmentId}\0${projectId}\0${coordinatorThreadId ?? ""}`,
+        ),
+  );
+}
 
 /** Latest assistant message text per unsettled project thread (only when the latest turn ended with an assistant message). */
 export function useProjectLatestAssistantText(

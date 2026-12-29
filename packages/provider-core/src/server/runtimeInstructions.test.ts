@@ -86,4 +86,37 @@ describe("buildRuntimeInstructions", () => {
     assert.include(block, `\n- Not listed: ${128 - shown} more\n</workspace_folders>`);
     assert.isBelow(new TextEncoder().encode(block).length, 4000);
   });
+
+  it("emits server-persisted pinned project context files within the Codex byte budget", () => {
+    const base = { runtimeMode: "full-access", interactionMode: "coordinator" } as const;
+    const withPinned = buildRuntimeInstructions({
+      harness: "Codex",
+      pullRequestLinking: false,
+      runtimePolicy: {
+        ...base,
+        cwd: "/work/app",
+        pinnedContextFiles: ["AGENTS.md", "docs/architecture.md", "  "],
+      },
+    });
+    assert.include(withPinned, "<pinned_project_context>");
+    assert.include(withPinned, "- AGENTS.md");
+    assert.include(withPinned, "- docs/architecture.md");
+    assert.include(withPinned, "</pinned_project_context>");
+
+    const manyPinned = buildRuntimeInstructions({
+      harness: "Codex",
+      pullRequestLinking: false,
+      runtimePolicy: {
+        ...base,
+        cwd: "/work/app",
+        pinnedContextFiles: Array.from(
+          { length: 200 },
+          (_, index) => `docs/specs/spec-file-${index}-${"a".repeat(30)}.md`,
+        ),
+      },
+    });
+    const block = manyPinned.slice(manyPinned.indexOf("<pinned_project_context>"));
+    assert.include(block, "Not listed:");
+    assert.isBelow(new TextEncoder().encode(block).length, 4000);
+  });
 });

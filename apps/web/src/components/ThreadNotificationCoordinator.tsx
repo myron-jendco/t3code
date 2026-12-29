@@ -5,6 +5,11 @@ import {
   type PendingSubagentRequest,
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
+import {
+  assistantTextAwaitsUserDecision,
+  DEFAULT_COORDINATOR_NOTIFICATION_PRESET,
+  shouldNotifyCoordinatorThread,
+} from "@t3tools/client-runtime/state/coordinator-overview";
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
@@ -28,7 +33,7 @@ import { isWindowsPlatform } from "../lib/utils";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
-import { environmentThreadShells } from "../state/threads";
+import { environmentThreadDetails, environmentThreadShells } from "../state/threads";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
@@ -65,6 +70,7 @@ interface NotificationState extends ThreadNotificationObservation {
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: ThreadListStatus;
+  readonly coordinatorProjectActive: boolean;
 }
 
 type ToastId = ReturnType<typeof toastManager.add>;
@@ -289,6 +295,23 @@ export function startThreadNotifications(
       return;
     const { notificationMode, inAppNotificationsEnabled, notificationsOnlyWhenNeeded } =
       getClientSettings();
+    if (state.coordinatorProjectActive) {
+      const preset =
+        useUiStateStore.getState().coordinatorNotificationPresetByProjectKey[
+          `${environmentId}:${thread.projectId}`
+        ] ?? DEFAULT_COORDINATOR_NOTIFICATION_PRESET;
+      const alertKind: "completion" | "input" | "error" =
+        status === "failed" ? "error" : kind === "completion" ? "completion" : "input";
+      if (
+        !shouldNotifyCoordinatorThread({
+          preset,
+          isCoordinatorThread: state.raw.interactionMode === "coordinator",
+          kind: alertKind,
+        })
+      ) {
+        return;
+      }
+    }
     // Only when needed quiets sounds and system notifications for finished turns; toasts are their own setting.
     const mode =
       kind === "completion" &&
@@ -404,12 +427,26 @@ export function startThreadNotifications(
       environmentThreadShells.pendingSubagentRequestsAtom(environmentId),
     );
     const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
+    const coordinatorThreadIds = new Set<ThreadId>();
+    const coordinatorProjectIds = new Set<string>();
+    for (const candidate of threads) {
+      if (candidate.deletedAt !== null || candidate.archivedAt !== null) continue;
+      if (candidate.interactionMode === "coordinator") {
+        coordinatorThreadIds.add(candidate.id);
+        coordinatorProjectIds.add(candidate.projectId);
+      }
+    }
     const changed: Array<[ThreadNotificationObservation | undefined, NotificationState]> = [];
     let restingCount = 0;
     for (const rawThread of threads) {
       const sideChat = rawThread.lineage.sideChat === true;
+      const isDirectCoordinatorWorker =
+        rawThread.lineage.relationshipToParent === "subagent" &&
+        rawThread.lineage.parentThreadId !== null &&
+        coordinatorThreadIds.has(rawThread.lineage.parentThreadId);
       if (
         !sideChat &&
+        !isDirectCoordinatorWorker &&
         isShownUnderParent(
           { environmentId, threadId: rawThread.id },
           rawThread.lineage,
@@ -418,6 +455,7 @@ export function startThreadNotifications(
       ) {
         continue;
       }
+      const coordinatorProjectActive = coordinatorProjectIds.has(rawThread.projectId);
       const prior = previous.get(rawThread.id);
       let newResult = false;
       if (sideChat && prior === undefined) {
@@ -434,7 +472,8 @@ export function startThreadNotifications(
       if (
         !entry.reconnecting &&
         prior?.raw === rawThread &&
-        prior.subagentRequest === subagentRequest
+        prior.subagentRequest === subagentRequest &&
+        prior.coordinatorProjectActive === coordinatorProjectActive
       ) {
         next.set(rawThread.id, prior);
         continue;
@@ -442,6 +481,31 @@ export function startThreadNotifications(
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
       let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
+      // Detect plain-text conversational questions on completed unsettled Coordinator project threads.
+      if (
+        coordinatorProjectActive &&
+        !sideChat &&
+        rawThread.interactionMode !== "coordinator" &&
+        rawThread.archivedAt === null &&
+        rawThread.settledOverride !== "settled" &&
+        status === "ready" &&
+        thread.latestRun?.status === "completed"
+      ) {
+        const detail = registry.get(
+          environmentThreadDetails.quietThreadAtom({ environmentId, threadId: rawThread.id }),
+        );
+        const messages = detail?.projection?.messages;
+        if (messages && messages.length > 0) {
+          for (let index = messages.length - 1; index >= 0; index -= 1) {
+            const msgItem = messages[index];
+            if (!msgItem || msgItem.role === "system") continue;
+            if (msgItem.role === "assistant" && assistantTextAwaitsUserDecision(msgItem.text)) {
+              status = "input";
+            }
+            break;
+          }
+        }
+      }
       // A side chat's requests notify through its parent.
       const needsAttention =
         status === "failed" ||
@@ -469,6 +533,7 @@ export function startThreadNotifications(
         subagentRequest,
         thread,
         status,
+        coordinatorProjectActive,
         attention,
         requestId,
         settled,

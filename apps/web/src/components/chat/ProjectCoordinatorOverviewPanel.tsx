@@ -32,36 +32,52 @@ import { promptTitle } from "@t3tools/client-runtime/state/subagentRuntime";
 import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thread-subagents";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import {
+  HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_SELECTION_PARAM,
+  htmlRenderFileName,
+  type HtmlRenderReference,
+} from "@t3tools/shared/htmlRender";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
+  ArchiveIcon,
   ArrowUpRightIcon,
+  BellIcon,
+  BellOffIcon,
   BotIcon,
+  CheckCircle2Icon,
   CheckIcon,
   ChevronDownIcon,
+  ClockIcon,
   FileCode2Icon,
   FileDiffIcon,
   FilesIcon,
   FileTextIcon,
   GitBranchIcon,
+  GlobeIcon,
   LayersIcon,
   ListChecksIcon,
   PinIcon,
   PinOffIcon,
+  PlugIcon,
   RotateCcwIcon,
   RouteIcon,
   SearchIcon,
   SquareIcon,
   TerminalSquareIcon,
+  XCircleIcon,
   XIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
+import { openCommandPalette } from "~/commandPaletteBus";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
@@ -74,8 +90,8 @@ import {
   readThreadShell,
   useDescendantSubagentShells,
   useHiddenThreadKeys,
-  useProjectLatestAssistantText,
   useProjects,
+  useProjectWorkerInspection,
   useQuietThreadProjection,
   useQuietThreadShell,
   useReopenedRemoteTasks,
@@ -103,6 +119,9 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { AgentElapsed } from "./AgentElapsed";
 import { CoordinatorContextPanel } from "./CoordinatorContextPanel";
+import { CoordinatorSchedulesTab } from "./CoordinatorSchedulesTab";
+import { CoordinatorUsageSection } from "./CoordinatorUsageSection";
+import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import {
@@ -112,7 +131,7 @@ import {
 } from "./threadSubagentsPanel.logic";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 
-type OverviewTab = "threads" | "context" | "pull-requests" | "routing";
+type OverviewTab = "threads" | "context" | "pull-requests" | "schedules" | "routing";
 
 function nonEmptyTitle(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
@@ -279,6 +298,7 @@ function CoordinatorWorkerRow(props: {
   readonly onOpenInMain: (threadId: ThreadId) => void;
   readonly onResolve: (threadId: ThreadId) => void;
   readonly onReopen: (threadId: ThreadId) => void;
+  readonly onArchive: (threadId: ThreadId) => void;
   readonly onTogglePin: (threadId: ThreadId, currentlyPinned: boolean) => void;
   readonly onStopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
 }) {
@@ -383,6 +403,13 @@ function CoordinatorWorkerRow(props: {
     childShell.settledOverride === "settled" &&
     primaryPullRequest?.snapshot?.state !== "merged" &&
     primaryPullRequest?.snapshot?.state !== "closed";
+  const canArchive =
+    childThreadId !== null &&
+    props.canOperate &&
+    !active &&
+    childShell !== null &&
+    childShell.archivedAt === null;
+  const rateLimitResetAt = childShell?.usageLimitResetAt ?? null;
   const hasActions = stopTarget !== null || childThreadId !== null;
   const updatedIso = !active && row.updatedAt ? DateTime.formatIso(row.updatedAt) : null;
 
@@ -468,7 +495,8 @@ function CoordinatorWorkerRow(props: {
         primaryPullRequest ||
         mergedPullRequestCount > 0 ||
         branchLabel ||
-        runningNestedSubagentCount > 0 ? (
+        runningNestedSubagentCount > 0 ||
+        rateLimitResetAt !== null ? (
           <div className="mt-1 flex min-w-0 flex-col gap-1 border-l border-border/65 pl-2.5 text-2xs text-muted-foreground">
             {primaryPullRequest || mergedPullRequestCount > 0 ? (
               <div className="flex min-w-0 items-center gap-1.5 font-mono text-foreground/80">
@@ -499,7 +527,10 @@ function CoordinatorWorkerRow(props: {
                 ) : null}
               </div>
             ) : null}
-            {modelLabel || branchLabel || runningNestedSubagentCount > 0 ? (
+            {modelLabel ||
+            branchLabel ||
+            runningNestedSubagentCount > 0 ||
+            rateLimitResetAt !== null ? (
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                 {modelLabel ? (
                   <span className="shrink-0 font-medium text-foreground/75">
@@ -510,6 +541,12 @@ function CoordinatorWorkerRow(props: {
                   <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums text-info">
                     <BotIcon aria-hidden className="size-2.5 shrink-0" />
                     <span>{runningNestedSubagentCount}</span>
+                  </span>
+                ) : null}
+                {rateLimitResetAt !== null ? (
+                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-warning/15 px-1 py-px font-medium text-warning-foreground">
+                    <ClockIcon aria-hidden className="size-2.5 shrink-0" />
+                    <T>Rate limited</T>
                   </span>
                 ) : null}
                 {branchLabel ? (
@@ -630,6 +667,14 @@ function CoordinatorWorkerRow(props: {
               )}
             </WorkerRowAction>
           ) : null}
+          {canArchive && childThreadId !== null ? (
+            <WorkerRowAction
+              label={gt`Archive thread`}
+              onClick={() => props.onArchive(childThreadId)}
+            >
+              <ArchiveIcon aria-hidden className="size-3.5" />
+            </WorkerRowAction>
+          ) : null}
           {childThreadId !== null ? (
             <WorkerRowAction
               label={gt`Open in main view`}
@@ -689,6 +734,10 @@ function CoordinatorArtifactsCarousel(props: {
                 <PullRequestGlyph.pullRequest className="size-3 shrink-0 text-info" />
               ) : artifact.kind === "plan" ? (
                 <ListChecksIcon aria-hidden className="size-3 shrink-0 text-primary" />
+              ) : artifact.kind === "html_render" ? (
+                <GlobeIcon aria-hidden className="size-3 shrink-0 text-primary" />
+              ) : artifact.kind === "mcp_app" ? (
+                <PlugIcon aria-hidden className="size-3 shrink-0 text-info" />
               ) : artifact.kind === "file" ? (
                 <FileCode2Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
               ) : (
@@ -749,12 +798,46 @@ function CoordinatorArtifactsCarousel(props: {
   );
 }
 
+function CoordinatorHtmlArtifactModal(props: {
+  readonly environmentId: EnvironmentId;
+  readonly htmlRender: HtmlRenderReference;
+  readonly threadRef: ScopedThreadRef;
+  readonly onClose: () => void;
+}) {
+  const resource = {
+    _tag: "attachment" as const,
+    attachmentId: props.htmlRender.attachmentId,
+    fileName: htmlRenderFileName(props.htmlRender.title),
+    mimeType: "text/html",
+    disposition: "inline" as const,
+  };
+  const assetUrl = useLongLivedAssetUrl(props.environmentId, resource);
+  if (assetUrl._tag !== "Success") return null;
+  const srcUrl = new URL(assetUrl.url, window.location.href);
+  srcUrl.searchParams.set(HTML_RENDER_SELECTION_PARAM, "");
+  srcUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
+  return (
+    <HtmlRenderDialog
+      src={srcUrl.href}
+      htmlRender={props.htmlRender}
+      threadRef={props.threadRef}
+      onClose={props.onClose}
+    />
+  );
+}
+
 function CoordinatorPullRequestsList(props: {
   readonly pullRequests: ReadonlyArray<CoordinatorPullRequestEntry>;
   readonly projectId: ProjectId | null;
   readonly threadRef: ScopedThreadRef;
+  readonly canOperate: boolean;
 }) {
   const gt = useGT();
+  const watchPullRequest = useAtomCommand(threadEnvironment.watchPullRequest, {
+    reportFailure: true,
+  });
+  const [busyWatchKey, setBusyWatchKey] = useState<string | null>(null);
+
   if (props.pullRequests.length === 0) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
@@ -785,49 +868,110 @@ function CoordinatorPullRequestsList(props: {
                     ? gt`Approved`
                     : gt`Open`
             : gt`Open`;
+          const isOpenPr = snapshot == null || snapshot.state === "open";
+          const isWatching = entry.link.watch !== undefined;
+          const checksState = snapshot?.checksState ?? null;
+          const toggleWatch = async () => {
+            if (!props.canOperate || busyWatchKey !== null) return;
+            setBusyWatchKey(entry.key);
+            await watchPullRequest({
+              environmentId: props.threadRef.environmentId,
+              input: {
+                threadId: entry.sourceThreadId,
+                host: entry.link.host,
+                repository: entry.link.repository,
+                number: entry.link.number,
+                watching: !isWatching,
+              },
+            });
+            setBusyWatchKey(null);
+          };
           return (
-            <button
+            <div
               key={entry.key}
-              type="button"
               role="listitem"
-              onClick={() => {
-                if (!props.projectId) return;
-                useRightPanelStore.getState().openPullRequest(props.threadRef, {
-                  projectId: props.projectId,
-                  repository: entry.link.repository,
-                  number: entry.link.number,
-                  ...(entry.link.host ? { host: entry.link.host } : {}),
-                });
-              }}
-              className="flex w-full cursor-pointer flex-col gap-1 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent/55 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="group/pr-row flex w-full items-start gap-1 rounded-lg px-2 py-1.5 transition-colors hover:bg-accent/55"
             >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <PullRequestGlyph.pullRequest className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                  {`#${entry.link.number}`}
-                </span>
-                <span
-                  className="min-w-0 flex-1 truncate font-medium text-foreground text-sm"
-                  dir={textDirection(prTitle)}
-                >
-                  {prTitle}
-                </span>
-                <span className="shrink-0 text-2xs text-muted-foreground">{stateLabel}</span>
-              </div>
-              <div className="flex min-w-0 items-center gap-2 text-2xs text-muted-foreground">
-                <span className="min-w-0 truncate" dir={textDirection(entry.sourceTitle)}>
-                  {entry.isCoordinatorThread
-                    ? gt`Coordinator thread`
-                    : formatSubagentDisplayTitle(entry.sourceTitle)}
-                </span>
-                {snapshot?.additions !== undefined && snapshot?.deletions !== undefined ? (
-                  <span className="ml-auto shrink-0 font-mono tabular-nums">
-                    <span className="text-success-foreground">{`+${snapshot.additions}`}</span>{" "}
-                    <span className="text-destructive-foreground">{`-${snapshot.deletions}`}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!props.projectId) return;
+                  useRightPanelStore.getState().openPullRequest(props.threadRef, {
+                    projectId: props.projectId,
+                    repository: entry.link.repository,
+                    number: entry.link.number,
+                    ...(entry.link.host ? { host: entry.link.host } : {}),
+                  });
+                }}
+                className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <PullRequestGlyph.pullRequest className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                    {`#${entry.link.number}`}
                   </span>
-                ) : null}
-              </div>
-            </button>
+                  <span
+                    className="min-w-0 flex-1 truncate font-medium text-foreground text-sm"
+                    dir={textDirection(prTitle)}
+                  >
+                    {prTitle}
+                  </span>
+                  <span className="shrink-0 text-2xs text-muted-foreground">{stateLabel}</span>
+                </div>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
+                  <span className="min-w-0 truncate" dir={textDirection(entry.sourceTitle)}>
+                    {entry.isCoordinatorThread
+                      ? gt`Coordinator thread`
+                      : formatSubagentDisplayTitle(entry.sourceTitle)}
+                  </span>
+                  {checksState === "passing" ? (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-success-foreground">
+                      <CheckCircle2Icon aria-hidden className="size-2.5" />
+                      <T>CI passing</T>
+                    </span>
+                  ) : checksState === "failing" ? (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-destructive">
+                      <XCircleIcon aria-hidden className="size-2.5" />
+                      <T>CI failing</T>
+                    </span>
+                  ) : checksState === "pending" ? (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-info">
+                      <ClockIcon aria-hidden className="size-2.5" />
+                      <T>CI pending</T>
+                    </span>
+                  ) : null}
+                  {snapshot?.additions !== undefined && snapshot?.deletions !== undefined ? (
+                    <span className="ml-auto shrink-0 font-mono tabular-nums">
+                      <span className="text-success-foreground">{`+${snapshot.additions}`}</span>{" "}
+                      <span className="text-destructive-foreground">{`-${snapshot.deletions}`}</span>
+                    </span>
+                  ) : null}
+                </div>
+              </button>
+              {props.canOperate && isOpenPr ? (
+                <SharedTooltipTrigger
+                  label={isWatching ? gt`Stop watching PR` : gt`Watch PR`}
+                  render={
+                    <Button
+                      type="button"
+                      variant={isWatching ? "secondary" : "ghost-muted"}
+                      size="icon-micro"
+                      className="mt-0.5 shrink-0"
+                      aria-label={isWatching ? gt`Stop watching PR` : gt`Watch PR`}
+                      aria-pressed={isWatching}
+                      disabled={busyWatchKey !== null}
+                      onClick={() => void toggleWatch()}
+                    >
+                      {isWatching ? (
+                        <BellIcon aria-hidden className="size-3 text-info" />
+                      ) : (
+                        <BellOffIcon aria-hidden className="size-3" />
+                      )}
+                    </Button>
+                  }
+                />
+              ) : null}
+            </div>
           );
         })}
       </div>
@@ -836,6 +980,7 @@ function CoordinatorPullRequestsList(props: {
 }
 
 function CoordinatorRoutingPlaybookTab(props: {
+  readonly environmentId: EnvironmentId;
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
 }) {
   const m = useMessages();
@@ -875,6 +1020,8 @@ function CoordinatorRoutingPlaybookTab(props: {
             ))}
           </div>
         </section>
+
+        <CoordinatorUsageSection environmentId={props.environmentId} />
 
         <section className="flex flex-col gap-1.5">
           <h3 className="font-medium text-foreground text-xs">
@@ -970,6 +1117,7 @@ export function ProjectCoordinatorOverviewPanel(props: {
   readonly onOpenDiff?: (() => void) | undefined;
   readonly onOpenFiles?: (() => void) | undefined;
   readonly onOpenTerminal?: (() => void) | undefined;
+  readonly onOpenBrowser?: (() => void) | undefined;
 }) {
   const configs = useServerConfigs();
   if (configs.get(props.threadRef.environmentId) === undefined) return null;
@@ -986,6 +1134,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
   readonly onOpenDiff?: (() => void) | undefined;
   readonly onOpenFiles?: (() => void) | undefined;
   readonly onOpenTerminal?: (() => void) | undefined;
+  readonly onOpenBrowser?: (() => void) | undefined;
 }) {
   const { threadRef } = props;
   const { environmentId, threadId } = threadRef;
@@ -1025,6 +1174,9 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
   const unpinThreadCommand = useOrchestrationCommand(threadEnvironment.unpin, {
     reportFailure: false,
   });
+  const archiveThreadCommand = useOrchestrationCommand(threadEnvironment.archive, {
+    reportFailure: false,
+  });
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
@@ -1034,13 +1186,18 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
   const [threadsFilter, setThreadsFilter] = useState<CoordinatorThreadsFilter>("all");
   const [stoppingId, setStoppingId] = useState<string | null>(null);
   const [collapsedSections, setCollapsedSections] = useState<Readonly<Record<string, boolean>>>({});
+  const [activeHtmlArtifact, setActiveHtmlArtifact] = useState<{
+    readonly htmlRender: HtmlRenderReference;
+    readonly sourceThreadId: ThreadId;
+  } | null>(null);
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
-  const latestAssistantTextByThreadId = useProjectLatestAssistantText(
+  const workerInspection = useProjectWorkerInspection(
     environmentId,
     currentThread?.projectId ?? null,
     threadId,
   );
+  const latestAssistantTextByThreadId = workerInspection.latestAssistantTextByThreadId;
   const projectShells = visibleThreadShells
     .filter(
       (shell) =>
@@ -1075,6 +1232,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
   const coordinatorArtifacts = deriveCoordinatorArtifacts({
     overview: coordinatorOverview,
     projection,
+    workerTurnItemsByThreadId: workerInspection.workerTurnItemsByThreadId,
   });
 
   const projectsById = new Map<string, ReturnType<typeof useProjects>[number]>();
@@ -1096,6 +1254,13 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
   const currentWorkspaceCwd = currentThread?.worktreePath ?? currentProject?.workspaceRoot ?? null;
 
   const openArtifact = (artifact: CoordinatorArtifactItem) => {
+    if (artifact.htmlRender) {
+      setActiveHtmlArtifact({
+        htmlRender: artifact.htmlRender,
+        sourceThreadId: artifact.sourceThreadId,
+      });
+      return;
+    }
     if (artifact.filePath) {
       useRightPanelStore.getState().openFile(threadRef, projectPanelPath(artifact.filePath));
       return;
@@ -1195,6 +1360,19 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
     }
   };
 
+  const archiveWorker = async (targetThreadId: ThreadId) => {
+    const result = await archiveThreadCommand({
+      environmentId,
+      input: { threadId: targetThreadId },
+    });
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not archive thread`,
+      });
+    }
+  };
+
   const hasNonResolved =
     coordinatorOverview.counts.waiting_on_you +
       coordinatorOverview.counts.working +
@@ -1260,7 +1438,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
           <div
             role="tablist"
             aria-label={gt`Project coordinator sections`}
-            className="grid grid-cols-4 rounded-lg bg-muted/50 p-0.5"
+            className="grid grid-cols-5 rounded-lg bg-muted/50 p-0.5"
           >
             {(
               [
@@ -1280,6 +1458,11 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
                   count: coordinatorOverview.pullRequests.length,
                 },
                 {
+                  id: "schedules" as const,
+                  label: gt`Schedules`,
+                  count: null,
+                },
+                {
                   id: "routing" as const,
                   label: gt`Routing`,
                   count: null,
@@ -1295,7 +1478,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
                   aria-selected={selected}
                   onClick={() => setActiveTab(tab.id)}
                   className={cn(
-                    "flex h-6.5 cursor-pointer items-center justify-center gap-1 rounded-md px-2 font-medium text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    "flex h-6.5 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 font-medium text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     selected
                       ? "bg-background text-foreground shadow-2xs ring-1 ring-inset ring-border/60"
                       : "text-muted-foreground hover:text-foreground",
@@ -1322,9 +1505,15 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
             pullRequests={coordinatorOverview.pullRequests}
             projectId={currentThread?.projectId ?? null}
             threadRef={threadRef}
+            canOperate={canOperate}
+          />
+        ) : activeTab === "schedules" ? (
+          <CoordinatorSchedulesTab
+            environmentId={environmentId}
+            projectId={currentThread?.projectId ?? null}
           />
         ) : activeTab === "routing" ? (
-          <CoordinatorRoutingPlaybookTab providers={providers} />
+          <CoordinatorRoutingPlaybookTab environmentId={environmentId} providers={providers} />
         ) : loadingEmpty ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
             <Spinner size="sm" />
@@ -1542,6 +1731,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
                                 onOpenInMain={openInMain}
                                 onResolve={(id) => void resolveWorker(id)}
                                 onReopen={(id) => void reopenWorker(id)}
+                                onArchive={(id) => void archiveWorker(id)}
                                 onTogglePin={(id, pinnedNow) => void togglePinWorker(id, pinnedNow)}
                                 onStopTarget={(key, target) => void stopTarget(key, target)}
                               />
@@ -1600,6 +1790,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
                                   onOpenInMain={openInMain}
                                   onResolve={(id) => void resolveWorker(id)}
                                   onReopen={(id) => void reopenWorker(id)}
+                                  onArchive={(id) => void archiveWorker(id)}
                                   onTogglePin={(id, pinnedNow) =>
                                     void togglePinWorker(id, pinnedNow)
                                   }
@@ -1637,6 +1828,36 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
             )}
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="ghost-muted"
+                  size="icon-micro"
+                  aria-label={gt`Search project`}
+                  onClick={() => openCommandPalette({ query: "" })}
+                >
+                  <SearchIcon className="size-3.5" />
+                </Button>
+              }
+              label={gt`Search`}
+              side="top"
+            />
+            {props.onOpenBrowser ? (
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    variant="ghost-muted"
+                    size="icon-micro"
+                    aria-label={gt`Open browser`}
+                    onClick={props.onOpenBrowser}
+                  >
+                    <GlobeIcon className="size-3.5" />
+                  </Button>
+                }
+                label={gt`Browser`}
+                side="top"
+              />
+            ) : null}
             {props.onOpenDiff ? (
               <SharedTooltipTrigger
                 render={
@@ -1687,6 +1908,14 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
             ) : null}
           </div>
         </footer>
+        {activeHtmlArtifact ? (
+          <CoordinatorHtmlArtifactModal
+            environmentId={environmentId}
+            htmlRender={activeHtmlArtifact.htmlRender}
+            threadRef={scopeThreadRef(environmentId, activeHtmlArtifact.sourceThreadId)}
+            onClose={() => setActiveHtmlArtifact(null)}
+          />
+        ) : null}
       </div>
     </TooltipProvider>
   );

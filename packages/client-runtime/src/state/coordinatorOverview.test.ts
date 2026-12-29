@@ -13,11 +13,13 @@ import {
   deriveCoordinatorInboxDigest,
   deriveCoordinatorOverview,
   deriveCoordinatorProjectDirectory,
+  extractAssistantDecisionExcerpt,
   extractModelSelectionEffort,
   filterAndSortCoordinatorProjects,
   filterCoordinatorOverviewRows,
   mergeCoordinatorProjectThreads,
   resolveCoordinatorWorkerPool,
+  shouldNotifyCoordinatorThread,
 } from "./coordinatorOverview.ts";
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import type { ThreadSubagentOverviewRow } from "./threadSubagents.ts";
@@ -737,5 +739,185 @@ describe("coordinatorOverview", () => {
     });
     assert.equal(overview.counts.working, 2);
     assert.equal(overview.totalCount, 2);
+  });
+
+  it("evaluates all five coordinator notification presets accurately", () => {
+    assert.equal(
+      shouldNotifyCoordinatorThread({
+        preset: "nothing",
+        isCoordinatorThread: true,
+        kind: "input",
+      }),
+      false,
+    );
+    assert.equal(
+      shouldNotifyCoordinatorThread({
+        preset: "all",
+        isCoordinatorThread: false,
+        kind: "completion",
+      }),
+      true,
+    );
+    assert.equal(
+      shouldNotifyCoordinatorThread({
+        preset: "coordinator_only",
+        isCoordinatorThread: true,
+        kind: "completion",
+      }),
+      true,
+    );
+    assert.equal(
+      shouldNotifyCoordinatorThread({
+        preset: "coordinator_only",
+        isCoordinatorThread: false,
+        kind: "input",
+      }),
+      false,
+    );
+    assert.equal(
+      shouldNotifyCoordinatorThread({
+        preset: "needs_input",
+        isCoordinatorThread: true,
+        kind: "completion",
+      }),
+      false,
+    );
+    assert.equal(
+      shouldNotifyCoordinatorThread({
+        preset: "needs_input",
+        isCoordinatorThread: false,
+        kind: "input",
+      }),
+      true,
+    );
+    assert.equal(
+      shouldNotifyCoordinatorThread({
+        preset: "coordinator_and_threads",
+        isCoordinatorThread: true,
+        kind: "completion",
+      }),
+      true,
+    );
+    assert.equal(
+      shouldNotifyCoordinatorThread({
+        preset: "coordinator_and_threads",
+        isCoordinatorThread: false,
+        kind: "completion",
+      }),
+      false,
+    );
+    assert.equal(
+      shouldNotifyCoordinatorThread({
+        preset: "coordinator_and_threads",
+        isCoordinatorThread: false,
+        kind: "input",
+      }),
+      true,
+    );
+  });
+
+  it("extracts the decision paragraph and strips code blocks from worker questions", () => {
+    const excerpt = extractAssistantDecisionExcerpt(
+      "Investigated the checkout query.\n\n```sql\nSELECT * FROM orders;\n```\n\nPlease confirm with the user: Should we drop legacy v1 tokens or keep dual-read for 14 days?",
+    );
+    assert.include(excerpt, "Please confirm with the user:");
+    assert.notInclude(excerpt, "SELECT * FROM orders");
+  });
+
+  it("aggregates child-worker html_render, mcp_app, proposed_plan, and file_change artifacts", () => {
+    const coordId = ThreadId.make("coord-artifacts");
+    const workerId = ThreadId.make("worker-artifacts");
+    const overview = deriveCoordinatorOverview({
+      parentThread: {
+        id: coordId,
+        title: "Coordinator",
+        branch: "main",
+        worktreePath: null,
+        pullRequests: [],
+      },
+      rows: [
+        makeRow("worker-artifacts", {
+          status: "completed",
+          childShell: makeChildShell("worker-artifacts", {
+            title: "Telemetry visualization",
+          }),
+        }),
+      ],
+    });
+
+    const workerTurnItems = new Map([
+      [
+        workerId,
+        [
+          {
+            type: "proposed_plan",
+            planId: "plan-child-1",
+            title: "Child plan",
+            markdown: "# Rollout Plan\nStep 1: Ship metrics",
+            updatedAt: DateTime.makeUnsafe("2026-12-28T10:00:00.000Z"),
+          },
+          {
+            type: "file_change",
+            fileName: "src/telemetry/report.ts",
+            additions: 42,
+            deletions: 7,
+            updatedAt: DateTime.makeUnsafe("2026-12-28T10:01:00.000Z"),
+          },
+          {
+            type: "dynamic_tool",
+            toolName: "html_render",
+            status: "completed",
+            output: {
+              htmlRender: {
+                attachmentId: "att-html-1",
+                title: "Latency comparison chart",
+                height: 540,
+              },
+            },
+            updatedAt: DateTime.makeUnsafe("2026-12-28T10:02:00.000Z"),
+          },
+          {
+            type: "dynamic_tool",
+            toolName: "stripe.dashboard",
+            status: "completed",
+            output: {
+              t3McpApp: {
+                attachmentId: "att-app-1",
+                server: "stripe",
+                tool: "dashboard",
+                resourceUri: "ui://stripe/dashboard",
+              },
+            },
+            updatedAt: DateTime.makeUnsafe("2026-12-28T10:03:00.000Z"),
+          },
+        ] as never,
+      ],
+    ]);
+
+    const artifacts = deriveCoordinatorArtifacts({
+      overview,
+      projection: {
+        thread: { id: coordId, title: "Coordinator" },
+        turnItems: [],
+      },
+      workerTurnItemsByThreadId: workerTurnItems,
+    });
+
+    assert.isTrue(artifacts.some((a) => a.kind === "plan" && a.title === "Rollout Plan"));
+    assert.isTrue(
+      artifacts.some(
+        (a) =>
+          a.kind === "file" &&
+          a.filePath === "src/telemetry/report.ts" &&
+          a.badgeLabel === "+42 -7",
+      ),
+    );
+    const htmlArtifact = artifacts.find((a) => a.kind === "html_render");
+    assert.isDefined(htmlArtifact);
+    assert.equal(htmlArtifact?.htmlRender?.attachmentId, "att-html-1");
+    assert.equal(htmlArtifact?.sourceThreadId, workerId);
+    const mcpArtifact = artifacts.find((a) => a.kind === "mcp_app");
+    assert.isDefined(mcpArtifact);
+    assert.equal(mcpArtifact?.mcpApp?.attachmentId, "att-app-1");
   });
 });

@@ -10,6 +10,9 @@ import {
 import type { ProjectEntry } from "@t3tools/contracts/project";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
+import type { McpAppReference } from "@t3tools/shared/mcpApp";
+import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { msg, type Msg } from "gt-i18n";
 import type {
@@ -786,7 +789,74 @@ export function deriveCoordinatorInboxDigest(
   };
 }
 
-export type CoordinatorArtifactKind = "plan" | "pull_request" | "file" | "report";
+export const COORDINATOR_NOTIFICATION_PRESETS = [
+  "all",
+  "coordinator_and_threads",
+  "coordinator_only",
+  "needs_input",
+  "nothing",
+] as const;
+
+export type CoordinatorNotificationPreset = (typeof COORDINATOR_NOTIFICATION_PRESETS)[number];
+
+export const DEFAULT_COORDINATOR_NOTIFICATION_PRESET: CoordinatorNotificationPreset =
+  "coordinator_and_threads";
+
+export function isCoordinatorNotificationPreset(
+  value: unknown,
+): value is CoordinatorNotificationPreset {
+  return (
+    typeof value === "string" &&
+    (COORDINATOR_NOTIFICATION_PRESETS as ReadonlyArray<string>).includes(value)
+  );
+}
+
+/** Whether a notification event in a Coordinator project should alert under the chosen preset. */
+export function shouldNotifyCoordinatorThread(input: {
+  readonly preset: CoordinatorNotificationPreset;
+  readonly isCoordinatorThread: boolean;
+  readonly kind: "completion" | "input" | "error";
+}): boolean {
+  switch (input.preset) {
+    case "nothing":
+      return false;
+    case "all":
+      return true;
+    case "coordinator_only":
+      return input.isCoordinatorThread;
+    case "needs_input":
+      return input.kind === "input" || input.kind === "error";
+    case "coordinator_and_threads":
+      return input.isCoordinatorThread || input.kind === "input" || input.kind === "error";
+  }
+}
+
+/** Extracts the most relevant question or confirmation paragraph from a plain-text worker message. */
+export function extractAssistantDecisionExcerpt(text: string | null | undefined): string {
+  if (!text) return "";
+  const stripped = text.replace(/```[\s\S]*?```/g, "").trim();
+  if (stripped.length === 0) return "";
+  const blocks = stripped
+    .split(/\r?\n\s*\r?\n/)
+    .map((block) => block.trim())
+    .filter((block) => block.length > 0);
+  for (let index = blocks.length - 1; index >= 0; index -= 1) {
+    const block = blocks[index]!;
+    if (assistantTextAwaitsUserDecision(block)) {
+      return block.length > 360 ? `${block.slice(0, 357)}…` : block;
+    }
+  }
+  const fallback = blocks.at(-1) ?? stripped;
+  return fallback.length > 360 ? `${fallback.slice(0, 357)}…` : fallback;
+}
+
+export type CoordinatorArtifactKind =
+  | "plan"
+  | "pull_request"
+  | "file"
+  | "report"
+  | "html_render"
+  | "mcp_app";
 
 export interface CoordinatorArtifactItem {
   readonly id: string;
@@ -800,6 +870,8 @@ export interface CoordinatorArtifactItem {
   readonly updatedAt: string | null;
   readonly filePath: string | null;
   readonly pullRequest: ThreadPullRequestLink | null;
+  readonly htmlRender?: HtmlRenderReference | null;
+  readonly mcpApp?: McpAppReference | null;
 }
 
 function summarizeLines(text: string | null | undefined, maxLines = 3): ReadonlyArray<string> {
@@ -825,8 +897,8 @@ function extractPlanHeading(markdown: string, fallback: string): string {
 }
 
 /**
- * Collects tangible outputs (plans, pull requests, changed files, and worker reports) for the
- * horizontal Artifacts carousel inside the Coordinator's Threads pane.
+ * Collects tangible outputs (HTML renders, MCP apps, plans, pull requests, changed files, and
+ * worker reports) across both the Coordinator and its worker threads for the Artifacts carousel.
  */
 export function deriveCoordinatorArtifacts(input: {
   readonly overview: Pick<CoordinatorOverviewSummary, "rows" | "pullRequests">;
@@ -836,6 +908,10 @@ export function deriveCoordinatorArtifacts(input: {
       OrchestrationV2ThreadProjection["turnItems"][number] | ThreadStructureTurnItem
     >;
   } | null;
+  readonly workerTurnItemsByThreadId?: ReadonlyMap<
+    ThreadId,
+    ReadonlyArray<OrchestrationV2ThreadProjection["turnItems"][number] | ThreadStructureTurnItem>
+  >;
 }): ReadonlyArray<CoordinatorArtifactItem> {
   const items: CoordinatorArtifactItem[] = [];
   const seenIds = new Set<string>();
@@ -845,24 +921,29 @@ export function deriveCoordinatorArtifacts(input: {
     items.push(item);
   };
 
-  if (input.projection !== null) {
-    const parentId = input.projection.thread.id;
-    const parentTitle = input.projection.thread.title;
-    for (const turnItem of input.projection.turnItems) {
+  const collectTurnItems = (
+    sourceThreadId: ThreadId,
+    sourceTitle: string,
+    turnItems: ReadonlyArray<
+      OrchestrationV2ThreadProjection["turnItems"][number] | ThreadStructureTurnItem
+    >,
+  ) => {
+    for (const turnItem of turnItems) {
+      const updatedAt =
+        "updatedAt" in turnItem && turnItem.updatedAt
+          ? DateTime.formatIso(turnItem.updatedAt)
+          : null;
       if (turnItem.type === "proposed_plan") {
-        const heading = extractPlanHeading(turnItem.markdown, turnItem.title ?? parentTitle);
+        const heading = extractPlanHeading(turnItem.markdown, turnItem.title ?? sourceTitle);
         pushUnique({
           id: `plan:${turnItem.planId}`,
           kind: "plan",
           title: heading,
           previewLines: summarizeLines(turnItem.markdown, 3),
           badgeLabel: msg("Plan"),
-          sourceThreadId: parentId,
-          sourceTitle: parentTitle,
-          updatedAt:
-            "updatedAt" in turnItem && turnItem.updatedAt
-              ? DateTime.formatIso(turnItem.updatedAt)
-              : null,
+          sourceThreadId,
+          sourceTitle,
+          updatedAt,
           filePath: null,
           pullRequest: null,
         });
@@ -878,16 +959,70 @@ export function deriveCoordinatorArtifacts(input: {
           title: baseName,
           previewLines: [fileName],
           badgeLabel: stats,
-          sourceThreadId: parentId,
-          sourceTitle: parentTitle,
-          updatedAt:
-            "updatedAt" in turnItem && turnItem.updatedAt
-              ? DateTime.formatIso(turnItem.updatedAt)
-              : null,
+          sourceThreadId,
+          sourceTitle,
+          updatedAt,
           filePath: fileName,
           pullRequest: null,
         });
+      } else if (turnItem.type === "dynamic_tool") {
+        const htmlRender = htmlRenderFromToolItem(turnItem);
+        if (htmlRender !== undefined) {
+          pushUnique({
+            id: `html:${htmlRender.attachmentId}`,
+            kind: "html_render",
+            title: htmlRender.title,
+            previewLines: [sourceTitle],
+            badgeLabel: "HTML",
+            sourceThreadId,
+            sourceTitle,
+            updatedAt,
+            filePath: null,
+            pullRequest: null,
+            htmlRender,
+          });
+          continue;
+        }
+        const mcpApp = mcpAppFromToolItem(turnItem);
+        if (mcpApp !== undefined) {
+          pushUnique({
+            id: `app:${mcpApp.attachmentId}`,
+            kind: "mcp_app",
+            title: mcpApp.tool,
+            previewLines: [mcpApp.server, sourceTitle],
+            badgeLabel: msg("App"),
+            sourceThreadId,
+            sourceTitle,
+            updatedAt,
+            filePath: null,
+            pullRequest: null,
+            mcpApp,
+          });
+        }
       }
+    }
+  };
+
+  if (input.projection !== null) {
+    collectTurnItems(
+      input.projection.thread.id,
+      input.projection.thread.title,
+      input.projection.turnItems,
+    );
+  }
+
+  if (input.workerTurnItemsByThreadId && input.workerTurnItemsByThreadId.size > 0) {
+    const titleByThreadId = new Map<ThreadId, string>();
+    for (const entry of input.overview.rows) {
+      const targetId = entry.row.childShell?.id ?? entry.row.subagent?.childThreadId ?? null;
+      if (!targetId) continue;
+      const title = entry.row.childShell?.title ?? entry.row.subagent?.title ?? "";
+      if (title.length > 0) titleByThreadId.set(targetId, title);
+    }
+    for (const [workerThreadId, turnItems] of input.workerTurnItemsByThreadId) {
+      if (workerThreadId === input.projection?.thread.id) continue;
+      const sourceTitle = titleByThreadId.get(workerThreadId) ?? String(workerThreadId);
+      collectTurnItems(workerThreadId, sourceTitle, turnItems);
     }
   }
 

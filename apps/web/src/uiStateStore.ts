@@ -3,6 +3,10 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
+import {
+  isCoordinatorNotificationPreset,
+  type CoordinatorNotificationPreset,
+} from "@t3tools/client-runtime/state/coordinator-overview";
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
 
 export const PERSISTED_STATE_KEY = "t3code:ui-state:v1";
@@ -33,6 +37,8 @@ export interface PersistedUiState {
   sidebarProjectScopeKeys?: string[];
   sidebarExcludedEnvironmentIds?: string[];
   pullRequestMergeMethod?: string;
+  sidebarProjectsOnly?: boolean;
+  coordinatorNotificationPresetByProjectKey?: Record<string, string>;
 }
 
 export interface UiProjectState {
@@ -40,6 +46,8 @@ export interface UiProjectState {
   projectOrder: string[];
   sidebarProjectScopeKeys: string[];
   sidebarExcludedEnvironmentIds: EnvironmentId[];
+  sidebarProjectsOnly: boolean;
+  coordinatorNotificationPresetByProjectKey: Record<string, CoordinatorNotificationPreset>;
 }
 
 export interface UiThreadState {
@@ -62,6 +70,8 @@ const initialState: UiState = {
   projectOrder: [],
   sidebarProjectScopeKeys: [],
   sidebarExcludedEnvironmentIds: [],
+  sidebarProjectsOnly: true,
+  coordinatorNotificationPresetByProjectKey: {},
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
@@ -118,6 +128,20 @@ function sanitizeTimestampRecord(value: unknown): Record<string, string> {
   );
 }
 
+function sanitizeCoordinatorNotificationPresets(
+  value: unknown,
+): Record<string, CoordinatorNotificationPreset> {
+  if (!value || typeof value !== "object") {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, CoordinatorNotificationPreset] =>
+        entry[0].length > 0 && isCoordinatorNotificationPreset(entry[1]),
+    ),
+  );
+}
+
 export function parsePersistedState(parsed: PersistedUiState): UiState {
   const projectExpandedById =
     parsed.projectExpandedById === undefined
@@ -152,6 +176,13 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     ),
     sidebarProjectScopeKeys: sanitizeStringArray(
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
+    ),
+    sidebarProjectsOnly:
+      typeof parsed.sidebarProjectsOnly === "boolean"
+        ? parsed.sidebarProjectsOnly
+        : initialState.sidebarProjectsOnly,
+    coordinatorNotificationPresetByProjectKey: sanitizeCoordinatorNotificationPresets(
+      parsed.coordinatorNotificationPresetByProjectKey,
     ),
     pullRequestMergeMethod: isPullRequestMergeMethod(parsed.pullRequestMergeMethod)
       ? parsed.pullRequestMergeMethod
@@ -229,6 +260,8 @@ export function persistState(state: UiState): boolean {
             ? (state.sidebarProjectScopeKeys[0] ?? null)
             : null,
         pullRequestMergeMethod: state.pullRequestMergeMethod,
+        sidebarProjectsOnly: state.sidebarProjectsOnly,
+        coordinatorNotificationPresetByProjectKey: state.coordinatorNotificationPresetByProjectKey,
       } satisfies PersistedUiState),
     );
   } catch {
@@ -393,6 +426,11 @@ interface UiStateStore extends UiState {
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
+  setSidebarProjectsOnly: (projectsOnly: boolean) => void;
+  setCoordinatorNotificationPreset: (
+    projectKey: string,
+    preset: CoordinatorNotificationPreset,
+  ) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (groups: readonly ProjectOrderGroup[], from: number, to: number) => void;
 }
@@ -420,6 +458,10 @@ const debouncedPersistState = new Debouncer(
       projectExpandedById: {
         ...latest.projectExpandedById,
         ...pendingPreferences.projectExpandedById,
+      },
+      coordinatorNotificationPresetByProjectKey: {
+        ...latest.coordinatorNotificationPresetByProjectKey,
+        ...pendingPreferences.coordinatorNotificationPresetByProjectKey,
       },
     };
     if (persistState(merged)) {
@@ -449,6 +491,24 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setSidebarProjectScopeKeys: (projectKeys) =>
     set((state) => setSidebarProjectScopeKeys(state, projectKeys)),
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
+  setSidebarProjectsOnly: (projectsOnly) =>
+    set((state) =>
+      state.sidebarProjectsOnly === projectsOnly
+        ? state
+        : { ...state, sidebarProjectsOnly: projectsOnly },
+    ),
+  setCoordinatorNotificationPreset: (projectKey, preset) =>
+    set((state) =>
+      state.coordinatorNotificationPresetByProjectKey[projectKey] === preset
+        ? state
+        : {
+            ...state,
+            coordinatorNotificationPresetByProjectKey: {
+              ...state.coordinatorNotificationPresetByProjectKey,
+              [projectKey]: preset,
+            },
+          },
+    ),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
   reorderProjects: (groups, from, to) => set((state) => reorderProjects(state, groups, from, to)),
@@ -476,6 +536,18 @@ useUiStateStore.subscribe((state, previous) => {
   }
   if (state.pullRequestMergeMethod !== previous.pullRequestMergeMethod) {
     pendingPreferences.pullRequestMergeMethod = state.pullRequestMergeMethod;
+  }
+  if (state.sidebarProjectsOnly !== previous.sidebarProjectsOnly) {
+    pendingPreferences.sidebarProjectsOnly = state.sidebarProjectsOnly;
+  }
+  if (
+    state.coordinatorNotificationPresetByProjectKey !==
+    previous.coordinatorNotificationPresetByProjectKey
+  ) {
+    pendingPreferences.coordinatorNotificationPresetByProjectKey = {
+      ...pendingPreferences.coordinatorNotificationPresetByProjectKey,
+      ...state.coordinatorNotificationPresetByProjectKey,
+    };
   }
   debouncedPersistState.maybeExecute(state);
 });

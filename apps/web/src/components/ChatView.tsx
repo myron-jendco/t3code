@@ -4159,6 +4159,9 @@ export default function ChatView(props: ChatViewProps) {
       onOpenTerminal={
         activeProject !== null && canOperateTerminal ? addTerminalSurfaceStable : undefined
       }
+      onOpenBrowser={
+        canOperatePreview && browserAvailable ? () => createBrowserSurface() : undefined
+      }
       onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
       onOpenInMainView={openSurfaceInMainView}
       terminal={{

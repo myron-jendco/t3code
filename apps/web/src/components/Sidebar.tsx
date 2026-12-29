@@ -3865,7 +3865,7 @@ function ClassicThreadSidebar({ routeReveal }: { routeReveal: SidebarRouteReveal
               onClearSearch={clearThreadSearch}
             />
             {!isSearchingThreads ? (
-              <div className="mt-1 px-0.5">
+              <div className="mt-1 flex items-center gap-1 px-0.5">
                 <button
                   type="button"
                   data-sidebar-projects-link=""
@@ -3875,7 +3875,7 @@ function ClassicThreadSidebar({ routeReveal }: { routeReveal: SidebarRouteReveal
                     void router.navigate({ to: "/projects" });
                   }}
                   className={cn(
-                    "flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    "flex h-8 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md px-2 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     routeUtilityPathname === "/projects"
                       ? "bg-sidebar-row-hover text-sidebar-foreground"
                       : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
@@ -3894,6 +3894,21 @@ function ClassicThreadSidebar({ routeReveal }: { routeReveal: SidebarRouteReveal
                     <T>Beta</T>
                   </span>
                 </button>
+                <SharedTooltipTrigger
+                  label={gt`Projects-only sidebar`}
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost-muted"
+                      data-sidebar-mode-toggle="projects"
+                      aria-label={gt`Projects-only sidebar`}
+                      onClick={() => useUiStateStore.getState().setSidebarProjectsOnly(true)}
+                    >
+                      <LayersIcon className="size-4" />
+                    </Button>
+                  }
+                />
               </div>
             ) : null}
             {scopedProjectGroups.length > 0 && !showEmptyState ? (

@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { classifyProjectContextEntries } from "@t3tools/client-runtime/state/coordinator-overview";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
@@ -5,7 +6,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import { AuthFilesystemWriteScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { part, plural, T, useGT, Var } from "gt-react";
@@ -18,8 +19,10 @@ import {
   PencilIcon,
   PinIcon,
   PinOffIcon,
+  PlugIcon,
   SearchIcon,
   SettingsIcon,
+  TerminalSquareIcon,
   XIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -28,6 +31,7 @@ import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { projectEnvironment } from "~/state/projects";
+import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -99,7 +103,13 @@ export function CoordinatorContextPanel(props: {
   const { environmentId } = threadRef;
 
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const writeFileCommand = useAtomCommand(projectEnvironment.writeFile, {
+    reportFailure: false,
+  });
+  const updateServerSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "coordinator pinned context update",
     reportFailure: false,
   });
 
@@ -109,9 +119,14 @@ export function CoordinatorContextPanel(props: {
   const [instructionDraft, setInstructionDraft] = useState("");
   const [savingInstructions, setSavingInstructions] = useState(false);
   const [dragOverPinZone, setDragOverPinZone] = useState(false);
-  const [pinnedPaths, setPinnedPaths] = useState<ReadonlyArray<string>>(() =>
+  const [localPinnedPaths, setLocalPinnedPaths] = useState<ReadonlyArray<string>>(() =>
     project ? readPinnedContextFiles(environmentId, project.id) : [],
   );
+
+  const projectOverride =
+    project !== null ? serverSettings?.projectSettingsOverrides[project.id] : undefined;
+  const serverPinnedPaths = projectOverride?.coordinatorPinnedContextFiles;
+  const pinnedPaths = serverPinnedPaths !== undefined ? serverPinnedPaths : localPinnedPaths;
 
   const effectiveCwd = cwd ?? project?.workspaceRoot ?? "";
   const hasCwd = effectiveCwd.length > 0;
@@ -145,11 +160,39 @@ export function CoordinatorContextPanel(props: {
   const pinnedSet = new Set(pinnedPaths);
 
   const updatePinned = (next: ReadonlyArray<string>) => {
-    setPinnedPaths(next);
+    const deduped = [...new Set(next.map((item) => item.trim()).filter((item) => item.length > 0))];
+    setLocalPinnedPaths(deduped);
     if (project) {
-      writePinnedContextFiles(environmentId, project.id, next);
+      writePinnedContextFiles(environmentId, project.id, deduped);
+      if (canWriteSettings) {
+        void updateServerSettings({
+          environmentId,
+          input: {
+            patch: {
+              projectSettingsOverrides: {
+                [project.id]: {
+                  ...projectOverride,
+                  coordinatorPinnedContextFiles: deduped,
+                },
+              },
+            },
+          },
+        });
+      }
     }
   };
+
+  const projectMcpServerNames = Object.keys({
+    ...serverSettings?.mcpServers,
+    ...projectOverride?.mcpServers,
+  }).filter((name) => {
+    const override = projectOverride?.mcpServers?.[name];
+    if (override === null || override?.enabled === false) return false;
+    const base = serverSettings?.mcpServers?.[name];
+    return override !== undefined || base?.enabled !== false;
+  });
+  const projectScripts = project?.scripts ?? [];
+  const trackedFolders = project?.trackedFolders ?? [];
 
   const togglePinFile = (relativePath: string) => {
     if (pinnedSet.has(relativePath)) {
@@ -430,6 +473,64 @@ export function CoordinatorContextPanel(props: {
               )}
             </div>
           </section>
+
+          {/* Enriched project workspace environment: tracked repos, scripts, and MCP servers */}
+          {trackedFolders.length > 0 ||
+          projectScripts.length > 0 ||
+          projectMcpServerNames.length > 0 ? (
+            <section
+              data-coordinator-context-section="environment"
+              className="flex flex-col gap-2 rounded-xl border border-border/65 bg-muted/15 p-3"
+            >
+              {trackedFolders.length > 0 ? (
+                <div className="flex flex-col gap-1">
+                  <span className="font-medium text-2xs text-muted-foreground">
+                    <T>Tracked repositories</T>
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {trackedFolders.map((folder) => (
+                      <Badge key={folder.path} variant="outline" size="sm">
+                        <FolderIcon aria-hidden className="mr-1 size-2.5" />
+                        {folder.name}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {projectScripts.length > 0 ? (
+                <div className="flex flex-col gap-1">
+                  <span className="font-medium text-2xs text-muted-foreground">
+                    <T>Project scripts</T>
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {projectScripts.slice(0, 6).map((script) => (
+                      <Badge key={script.id} variant="outline" size="sm">
+                        <TerminalSquareIcon aria-hidden className="mr-1 size-2.5" />
+                        {script.name}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {projectMcpServerNames.length > 0 ? (
+                <div className="flex flex-col gap-1">
+                  <span className="font-medium text-2xs text-muted-foreground">
+                    <T>MCP servers</T>
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {projectMcpServerNames.slice(0, 8).map((name) => (
+                      <Badge key={name} variant="outline" size="sm">
+                        <PlugIcon aria-hidden className="mr-1 size-2.5" />
+                        {name}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
 
           {/* All project files browser */}
           <section data-coordinator-context-section="all-files" className="flex flex-col gap-2">
