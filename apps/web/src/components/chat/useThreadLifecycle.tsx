@@ -865,7 +865,14 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       runStop?.state === "unresponsive"
         ? runStopNow
         : (backgroundWorkNow?.userAction ?? childInputNow),
-    workNow: runStop?.state === "stopping" ? runStopNow : (backgroundWorkNow?.background ?? null),
+    // Coordinator mode already surfaces running workers in the Project threads panel and header
+    // strip, so hide the redundant background-work footer while keeping Stop and user-action rows.
+    workNow:
+      runStop?.state === "stopping"
+        ? runStopNow
+        : interactionMode === "coordinator"
+          ? null
+          : (backgroundWorkNow?.background ?? null),
     childInputNow,
     goalNow,
     handleSwitchCheckoutToThread,
