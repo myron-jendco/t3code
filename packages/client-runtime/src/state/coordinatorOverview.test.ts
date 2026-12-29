@@ -3,6 +3,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { assert, describe, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 
 import {
   classifyCoordinatorWorkerBucket,
@@ -190,6 +191,46 @@ describe("coordinatorOverview", () => {
     });
     assert.equal(
       classifyCoordinatorWorkerBucket({ row: resolvedScout, parentThread: parent }).bucket,
+      "resolved",
+    );
+
+    const unreadReport = makeRow("w7", {
+      status: "completed",
+      childShell: makeChildShell("w7", {
+        branch: "main",
+        lastVisitedAt: DateTime.makeUnsafe("2026-12-29T00:10:00.000Z"),
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-12-29T00:15:00.000Z"),
+      }),
+    });
+    assert.equal(
+      classifyCoordinatorWorkerBucket({ row: unreadReport, parentThread: parent }).bucket,
+      "ready_for_review",
+    );
+
+    const unreadAutoSettledAudit = makeRow("w8", {
+      status: "completed",
+      childShell: makeChildShell("w8", {
+        branch: "main",
+        settledOverride: "settled",
+        lastVisitedAt: DateTime.makeUnsafe("2026-12-29T00:24:00.000Z"),
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-12-29T00:34:00.000Z"),
+      }),
+    });
+    assert.equal(
+      classifyCoordinatorWorkerBucket({ row: unreadAutoSettledAudit, parentThread: parent }).bucket,
+      "ready_for_review",
+    );
+
+    const visitedReport = makeRow("w9", {
+      status: "completed",
+      childShell: makeChildShell("w9", {
+        branch: "main",
+        lastVisitedAt: DateTime.makeUnsafe("2026-12-29T00:35:00.000Z"),
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-12-29T00:34:00.000Z"),
+      }),
+    });
+    assert.equal(
+      classifyCoordinatorWorkerBucket({ row: visitedReport, parentThread: parent }).bucket,
       "resolved",
     );
   });

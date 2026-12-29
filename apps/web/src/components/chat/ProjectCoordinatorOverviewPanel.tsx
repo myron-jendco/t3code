@@ -42,6 +42,7 @@ import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
   BotIcon,
+  CheckIcon,
   ChevronDownIcon,
   FileCode2Icon,
   FileDiffIcon,
@@ -273,6 +274,7 @@ function CoordinatorWorkerRow(props: {
   readonly stoppingId: string | null;
   readonly onOpenSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
   readonly onOpenInMain: (threadId: ThreadId) => void;
+  readonly onResolve: (threadId: ThreadId) => void;
   readonly onTogglePin: (threadId: ThreadId, currentlyPinned: boolean) => void;
   readonly onStopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
 }) {
@@ -362,6 +364,11 @@ function CoordinatorWorkerRow(props: {
     childThreadId !== null
       ? trigger((intent) => props.onOpenSideThread(childThreadId, intent))
       : null;
+  const canResolve =
+    entry.bucket === "ready_for_review" &&
+    childThreadId !== null &&
+    props.canOperate &&
+    primaryPullRequest?.snapshot?.state !== "open";
   const hasActions = stopTarget !== null || childThreadId !== null;
   const updatedIso = !active && row.updatedAt ? DateTime.formatIso(row.updatedAt) : null;
 
@@ -585,6 +592,11 @@ function CoordinatorWorkerRow(props: {
               ) : (
                 <SquareIcon aria-hidden className="size-3 fill-current text-destructive" />
               )}
+            </WorkerRowAction>
+          ) : null}
+          {canResolve && childThreadId !== null ? (
+            <WorkerRowAction label={gt`Resolve`} onClick={() => props.onResolve(childThreadId)}>
+              <CheckIcon aria-hidden className="size-3.5 text-success" />
             </WorkerRowAction>
           ) : null}
           {childThreadId !== null && props.canOperate ? (
@@ -979,6 +991,12 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
   );
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow);
+  const visitThreadCommand = useAtomCommand(threadEnvironment.visit, {
+    reportFailure: false,
+  });
+  const settleThreadCommand = useOrchestrationCommand(threadEnvironment.settle, {
+    reportFailure: false,
+  });
   const pinThreadCommand = useOrchestrationCommand(threadEnvironment.pin, {
     reportFailure: false,
   });
@@ -1102,6 +1120,24 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
       toastManager.add({
         type: "error",
         title: target.kind === "workflow" ? gt`Could not stop workflow` : gt`Could not stop worker`,
+      });
+    }
+  };
+
+  const resolveWorker = async (targetThreadId: ThreadId) => {
+    const visitedAt = new Date().toISOString();
+    const visitResult = await visitThreadCommand({
+      environmentId,
+      input: { threadId: targetThreadId, visitedAt },
+    });
+    const settleResult = await settleThreadCommand({
+      environmentId,
+      input: { threadId: targetThreadId },
+    });
+    if (visitResult._tag === "Failure" && settleResult._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Failed to settle thread`,
       });
     }
   };
@@ -1457,6 +1493,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
                                 stoppingId={stoppingId}
                                 onOpenSideThread={openSide}
                                 onOpenInMain={openInMain}
+                                onResolve={(id) => void resolveWorker(id)}
                                 onTogglePin={(id, pinnedNow) => void togglePinWorker(id, pinnedNow)}
                                 onStopTarget={(key, target) => void stopTarget(key, target)}
                               />
@@ -1506,6 +1543,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
                                   stoppingId={stoppingId}
                                   onOpenSideThread={openSide}
                                   onOpenInMain={openInMain}
+                                  onResolve={(id) => void resolveWorker(id)}
                                   onTogglePin={(id, pinnedNow) =>
                                     void togglePinWorker(id, pinnedNow)
                                   }

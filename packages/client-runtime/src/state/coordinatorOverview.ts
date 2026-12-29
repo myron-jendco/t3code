@@ -2,6 +2,7 @@ import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isOrchestrationV2WorkActive,
+  latestResultCompletedAt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItemStatus,
@@ -383,6 +384,20 @@ function isPullRequestMergedOrClosed(link: ThreadPullRequestLink): boolean {
   return state === "merged" || state === "closed";
 }
 
+function isUnreadCompletedResult(
+  shell: Pick<
+    OrchestrationV2ThreadShell,
+    "lastVisitedAt" | "latestRunCompletedAt" | "lastResultAt" | "latestRunQuiet"
+  > | null,
+  rowCompletedAt: DateTime.Utc | null,
+): boolean {
+  if (shell === null) return false;
+  const completedAt = latestResultCompletedAt(shell) ?? rowCompletedAt;
+  if (completedAt === null) return false;
+  if (shell.lastVisitedAt == null) return true;
+  return DateTime.toEpochMillis(completedAt) > DateTime.toEpochMillis(shell.lastVisitedAt);
+}
+
 /** Classifies a delegated worker thread into its Claude Projects (Beta) triage bucket. */
 export function classifyCoordinatorWorkerBucket(input: {
   readonly row: ThreadSubagentOverviewRow;
@@ -428,6 +443,12 @@ export function classifyCoordinatorWorkerBucket(input: {
     return { bucket: "resolved", attentionKind: null, primaryPullRequest };
   }
   if (status === "failed") {
+    return { bucket: "ready_for_review", attentionKind: null, primaryPullRequest };
+  }
+  if (
+    (status === "completed" || status === "idle") &&
+    isUnreadCompletedResult(childShell, row.completedAt)
+  ) {
     return { bucket: "ready_for_review", attentionKind: null, primaryPullRequest };
   }
   if (childShell?.settledOverride === "settled") {
