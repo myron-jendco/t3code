@@ -242,6 +242,7 @@ describe("T3 device instructions", () => {
     assert.include(systemPrompt!, "claude-sonnet-5-6");
     assert.include(systemPrompt!, "gpt-6.3-astra");
     assert.include(systemPrompt!, "gemini-helium");
+    assert.include(systemPrompt!, "never bundle a multi-model workflow into one child");
     assert.include(systemPrompt!, "Stop after three re-runs");
   });
 });
