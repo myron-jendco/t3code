@@ -23,6 +23,7 @@ import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
+import { CoordinatorAssistantFootnotes } from "./CoordinatorAssistantFootnotes";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
@@ -117,6 +118,14 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
+        <CoordinatorAssistantFootnotes
+          threadRef={ctx.threadRef}
+          sourceItemId={row.projectedItem?.sourceItemId}
+          runId={row.projectedItem?.item.runId}
+          text={messageText}
+          streaming={Boolean(row.message.streaming)}
+          onSendMessage={ctx.onSendAppMessage}
+        />
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
         row.projectedItem?.item.status === "interrupted" ? (

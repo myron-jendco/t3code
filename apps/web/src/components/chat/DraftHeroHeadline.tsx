@@ -11,7 +11,7 @@ import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/envir
 import { resolveCoordinatorWorkerPool } from "@t3tools/client-runtime/state/coordinator-overview";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
+import { ArrowUpRightIcon, FolderPlusIcon, ListTreeIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -311,6 +311,48 @@ export function DraftHeroHeadline({
                     {m(item.label)}
                   </span>
                 </span>
+              ))}
+            </div>
+          ) : null}
+          {draftId !== null && hasResolvedProject && !isScratchDraft ? (
+            <div
+              data-coordinator-starter-cards=""
+              className="mt-2 flex flex-wrap items-center justify-center gap-1.5"
+            >
+              {(
+                [
+                  {
+                    id: "draft-instructions",
+                    label: gt`Draft project instructions`,
+                    prompt: gt`Inspect this project and draft concise AGENTS.md instructions covering build/test commands, architecture, and key conventions.`,
+                  },
+                  {
+                    id: "slop-audit",
+                    label: gt`Audit codebase health`,
+                    prompt: gt`Run a thorough codebase health and slop audit across this project using Model Router v2 and summarize the top prioritized findings.`,
+                  },
+                  {
+                    id: "triage-prs",
+                    label: gt`Triage open PRs & issues`,
+                    prompt: gt`Review open pull requests and issues in this project, identify blockers, and propose a prioritized action plan.`,
+                  },
+                ] as const
+              ).map((starter) => (
+                <button
+                  key={starter.id}
+                  type="button"
+                  onClick={() => {
+                    useComposerDraftStore.getState().setPrompt(draftId, starter.prompt);
+                    const editor = document.querySelector<HTMLElement>(
+                      '[data-workspace-area="composer"] [contenteditable="true"]',
+                    );
+                    editor?.focus();
+                  }}
+                  className="pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/70 bg-card/80 px-2.5 py-1 text-2xs font-medium text-muted-foreground transition-colors hover:border-border hover:bg-accent/60 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <ArrowUpRightIcon aria-hidden className="size-3 text-primary/80" />
+                  <span>{starter.label}</span>
+                </button>
               ))}
             </div>
           ) : null}

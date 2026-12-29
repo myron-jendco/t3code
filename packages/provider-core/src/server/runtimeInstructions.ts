@@ -25,11 +25,15 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** Adds the folder list of a multi-folder thread, pinned context files, and Coordinator workstream delegation rules. */
+  /** Adds the folder list of a multi-folder thread, pinned context files, and Coordinator policies. */
   readonly runtimePolicy?:
     | Pick<
         ProviderAdapterRuntimePolicy,
-        "cwd" | "workspace" | "pinnedContextFiles" | "coordinatorWorkstreamChild"
+        | "cwd"
+        | "workspace"
+        | "pinnedContextFiles"
+        | "coordinatorWorkstreamChild"
+        | "coordinatorRoutingPolicy"
       >
     | undefined;
 }): string {
@@ -82,11 +86,15 @@ function folderLabel(name: string): string {
 const folderPath = (value: string) =>
   value.replaceAll(LINE_BREAKING, "?").replaceAll("<", "‹").replaceAll(">", "›");
 
-/** Lists a multi-folder thread's folders, pinned context files, and Coordinator workstream child routing rules. */
+/** Lists a multi-folder thread's folders, pinned context files, and Coordinator routing policies. */
 export function buildWorkspaceInstructions(
   runtimePolicy: Pick<
     ProviderAdapterRuntimePolicy,
-    "cwd" | "workspace" | "pinnedContextFiles" | "coordinatorWorkstreamChild"
+    | "cwd"
+    | "workspace"
+    | "pinnedContextFiles"
+    | "coordinatorWorkstreamChild"
+    | "coordinatorRoutingPolicy"
   >,
 ): string {
   const sections: Array<string> = [];
@@ -161,6 +169,46 @@ export function buildWorkspaceInstructions(
       WORKSPACE_INSTRUCTIONS_MAX_BYTES
     ) {
       sections.push(COORDINATOR_WORKSTREAM_CHILD_DELEGATION_BLOCK);
+    }
+  }
+
+  const routingPolicy = runtimePolicy.coordinatorRoutingPolicy;
+  if (routingPolicy !== undefined) {
+    const lines: Array<string> = [];
+    if (routingPolicy.maxParallelWorkers !== undefined) {
+      lines.push(`- Max concurrent delegated workers: ${routingPolicy.maxParallelWorkers}`);
+    }
+    if (routingPolicy.defaultWorkerRuntimeMode !== undefined) {
+      lines.push(`- Default worker runtimeMode: ${routingPolicy.defaultWorkerRuntimeMode}`);
+    }
+    if (routingPolicy.monthlySpendBudgetUsd !== undefined) {
+      lines.push(
+        `- Monthly spend budget guardrail: $${routingPolicy.monthlySpendBudgetUsd.toFixed(2)} USD (prefer lower-cost tiers when close to budget)`,
+      );
+    }
+    const overrideEntries = Object.entries(routingPolicy.rowOverrides ?? {}).toSorted(([a], [b]) =>
+      a.localeCompare(b, undefined, { numeric: true }),
+    );
+    for (const [rowKey, override] of overrideEntries) {
+      const parts = [
+        override.model?.trim() ? `model=${folderPath(override.model.trim())}` : null,
+        override.effort ? `effort=${override.effort}` : null,
+      ].filter((part): part is string => part !== null);
+      if (parts.length > 0) {
+        lines.push(`- Model Router Row ${folderPath(rowKey)} override: ${parts.join(", ")}`);
+      }
+    }
+    if (lines.length > 0) {
+      const policyBlock = [
+        "<coordinator_project_policy>",
+        "Project-level Coordinator routing overrides (supersede default Model Router v2 rows):",
+        ...lines,
+        "</coordinator_project_policy>",
+      ].join("\n");
+      const usedBytes = sections.reduce((sum, block) => sum + byteLength(block) + 2, 0);
+      if (usedBytes + byteLength(policyBlock) <= WORKSPACE_INSTRUCTIONS_MAX_BYTES) {
+        sections.push(policyBlock);
+      }
     }
   }
 

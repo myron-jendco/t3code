@@ -43,7 +43,7 @@ import {
   RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import type { ServerProviderAuth } from "@t3tools/contracts/server";
-import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
+import { CoordinatorRoutingPolicy, type AgentFeedbackMode } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -86,6 +86,8 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   pinnedContextFiles: Schema.optional(Schema.Array(Schema.String)),
   /** True for direct depth-1 workstream threads delegated by a Project Coordinator. */
   coordinatorWorkstreamChild: Schema.optional(Schema.Boolean),
+  /** Per-project Coordinator Model Router overrides and guardrails. */
+  coordinatorRoutingPolicy: Schema.optional(CoordinatorRoutingPolicy),
   /**
    * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
    * login Settings chose for its repository. Secret until the adapter hands them to a process.

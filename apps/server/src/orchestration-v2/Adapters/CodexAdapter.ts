@@ -930,7 +930,9 @@ const codexTurnPermissions = Effect.fnUntraced(function* (
       : yield* decodeTurnApprovalPolicy(runtimePolicy.approvalPolicy);
   const baseSandboxPolicy =
     runtimePolicy.sandboxPolicy === undefined
-      ? runtimeModeDefaults.sandboxPolicy
+      ? runtimePolicy.interactionMode === "coordinator"
+        ? ({ type: "readOnly" } as const)
+        : runtimeModeDefaults.sandboxPolicy
       : yield* decodeTurnSandboxPolicy(runtimePolicy.sandboxPolicy);
   const extraRoots = runtimePolicy.workspace?.extraRoots ?? [];
   const sandboxPolicy =

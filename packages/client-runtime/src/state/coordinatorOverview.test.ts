@@ -18,6 +18,7 @@ import {
   filterAndSortCoordinatorProjects,
   filterCoordinatorOverviewRows,
   mergeCoordinatorProjectThreads,
+  parseCoordinatorSuggestedThreads,
   resolveCoordinatorWorkerPool,
   shouldNotifyCoordinatorThread,
 } from "./coordinatorOverview.ts";
@@ -919,5 +920,22 @@ describe("coordinatorOverview", () => {
     const mcpArtifact = artifacts.find((a) => a.kind === "mcp_app");
     assert.isDefined(mcpArtifact);
     assert.equal(mcpArtifact?.mcpApp?.attachmentId, "att-app-1");
+  });
+
+  it("parses suggested thread cards from fenced JSON and markdown heading sections", () => {
+    const fromFence = parseCoordinatorSuggestedThreads(
+      'Here are follow-ups:\n```suggested-threads\n[{"title":"Audit API auth","prompt":"Review all auth middleware for token edge cases","model":"claude-opus-5-6"},{"title":"Speed up CI","prompt":"Profile slow test shards"}]\n```',
+    );
+    assert.equal(fromFence.length, 2);
+    assert.equal(fromFence[0]?.title, "Audit API auth");
+    assert.equal(fromFence[0]?.modelHint, "claude-opus-5-6");
+    assert.equal(fromFence[1]?.title, "Speed up CI");
+
+    const fromHeading = parseCoordinatorSuggestedThreads(
+      "Summary done.\n\n### Suggested threads\n- **Migrate checkout hooks**: Convert legacy hooks into typed actions and add tests.\n- **Verify staging deploy**: Run smoke tests against staging.",
+    );
+    assert.equal(fromHeading.length, 2);
+    assert.equal(fromHeading[0]?.title, "Migrate checkout hooks");
+    assert.include(fromHeading[1]?.prompt ?? "", "smoke tests");
   });
 });

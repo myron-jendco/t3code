@@ -100,7 +100,7 @@ import {
   selectableProviderOptionChoices,
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldSearchText, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -2617,6 +2617,7 @@ const make = Effect.gen(function* () {
       executedModel: runExecutedModel(childControls, executionRun),
       options: modelSelection.options ?? [],
       summary: derivedResult,
+      ...(executionRun?.output === undefined ? {} : { output: executionRun.output.value }),
       resultContextTransferId,
       latestTerminalRunId: terminalRun?.id ?? null,
       latestTerminalStatus:
@@ -3684,65 +3685,91 @@ const make = Effect.gen(function* () {
           ? { repositories, discoveredOptional: true }
           : { repositories };
       });
-      if (
-        input.isolation === "worktree" &&
-        !isRetryOfAcceptedDelegation &&
-        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
-      ) {
-        const repositories = yield* childRepositories();
-        // A plain project folder has no commit of its own: each repository starts from the
-        // parent's branch where it has it, and `HEAD` leaves it on its default branch.
-        workspaceStrategy = {
-          type: "worktree",
-          baseRef: parent.thread.branch ?? "HEAD",
-          ...repositories,
+      if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
+        const resolveRepoPath = (root: string, entry: string): string => {
+          const trimmed = entry.trim();
+          if (trimmed.startsWith("/") || isWindowsAbsolutePath(trimmed)) {
+            return trimmed;
+          }
+          const sep = isWindowsAbsolutePath(root) ? "\\" : "/";
+          const cleanRoot = root.replace(/[\\/]+$/, "");
+          const cleanEntry = trimmed.replace(/^(?:\.[\\/])+/, "");
+          return `${cleanRoot}${sep}${cleanEntry}`;
         };
-      } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
-        const project = yield* requireProject(parent.thread.projectId);
-        const base = yield* gitDriver
-          .resolveCommit({
-            cwd: parent.thread.worktreePath ?? project.workspaceRoot,
-            revision: "HEAD",
-          })
-          .pipe(
-            Effect.mapError(() =>
-              failure("invalid_request", "Unable to resolve the parent checkout commit."),
-            ),
-          );
-        // Launch preparation creates the worktree from the project root, so a
-        // parent checkout in another repository (such as a Git folder inside
-        // Scratch) would hand it a commit it cannot find.
-        if (parent.thread.worktreePath !== null) {
-          yield* gitDriver
-            .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
+        const explicitRepositories =
+          input.repositories !== undefined && input.repositories.length > 0
+            ? {
+                repositories: ((root) =>
+                  input.repositories!.map((entry) => ({
+                    path: resolveRepoPath(root, entry),
+                  })))((yield* requireProject(parent.thread.projectId)).workspaceRoot),
+              }
+            : undefined;
+        if (yield* threadLaunch.isNonGitProject(parent.thread.projectId)) {
+          const repositories = explicitRepositories ?? (yield* childRepositories());
+          // A plain project folder has no commit of its own: each repository starts from the
+          // requested baseRef or parent's branch where it has it, and `HEAD` leaves it on its default branch.
+          workspaceStrategy = {
+            type: "worktree",
+            baseRef: input.baseRef ?? parent.thread.branch ?? "HEAD",
+            ...repositories,
+          };
+        } else if (input.baseRef !== undefined) {
+          workspaceStrategy = {
+            type: "worktree",
+            baseRef: input.baseRef,
+            startFromOrigin: false,
+            ...(explicitRepositories ??
+              (parent.thread.worktreePath === null ? yield* childRepositories() : {})),
+          };
+        } else {
+          const project = yield* requireProject(parent.thread.projectId);
+          const base = yield* gitDriver
+            .resolveCommit({
+              cwd: parent.thread.worktreePath ?? project.workspaceRoot,
+              revision: "HEAD",
+            })
             .pipe(
               Effect.mapError(() =>
-                failure(
-                  "invalid_request",
-                  `Isolation "worktree" creates the child checkout in project "${project.title}" (${project.workspaceRoot}), which does not contain the parent checkout's commit. Use isolation "shared" to work in the parent's checkout.`,
-                ),
+                failure("invalid_request", "Unable to resolve the parent checkout commit."),
               ),
             );
+          // Launch preparation creates the worktree from the project root, so a
+          // parent checkout in another repository (such as a Git folder inside
+          // Scratch) would hand it a commit it cannot find.
+          if (parent.thread.worktreePath !== null) {
+            yield* gitDriver
+              .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
+              .pipe(
+                Effect.mapError(() =>
+                  failure(
+                    "invalid_request",
+                    `Isolation "worktree" creates the child checkout in project "${project.title}" (${project.workspaceRoot}), which does not contain the parent checkout's commit. Use isolation "shared" to work in the parent's checkout.`,
+                  ),
+                ),
+              );
+          }
+          // Other repositories in the project can only match a branch name, so name the
+          // parent's branch when it still points at the parent's commit.
+          const branch = parent.thread.branch;
+          const branchAtBase =
+            branch !== null &&
+            (yield* gitDriver
+              .resolveCommit({ cwd: project.workspaceRoot, revision: `refs/heads/${branch}` })
+              .pipe(
+                Effect.map((resolved) => resolved.commitSha === base.commitSha),
+                Effect.orElseSucceed(() => false),
+              ));
+          workspaceStrategy = {
+            type: "worktree",
+            baseRef: branchAtBase ? branch : base.commitSha,
+            startFromOrigin: false,
+            // Past its cap the launch's default selection takes no nested repository. A parent in a
+            // worktree keeps the launch default: its saved selection may name untracked folders.
+            ...(explicitRepositories ??
+              (parent.thread.worktreePath === null ? yield* childRepositories() : {})),
+          };
         }
-        // Other repositories in the project can only match a branch name, so name the
-        // parent's branch when it still points at the parent's commit.
-        const branch = parent.thread.branch;
-        const branchAtBase =
-          branch !== null &&
-          (yield* gitDriver
-            .resolveCommit({ cwd: project.workspaceRoot, revision: `refs/heads/${branch}` })
-            .pipe(
-              Effect.map((resolved) => resolved.commitSha === base.commitSha),
-              Effect.orElseSucceed(() => false),
-            ));
-        workspaceStrategy = {
-          type: "worktree",
-          baseRef: branchAtBase ? branch : base.commitSha,
-          startFromOrigin: false,
-          // Past its cap the launch's default selection takes no nested repository. A parent in a
-          // worktree keeps the launch default: its saved selection may name untracked folders.
-          ...(parent.thread.worktreePath === null ? yield* childRepositories() : {}),
-        };
       }
       const parentNodeId = parentRun.rootNodeId;
       // The command commits the child's preparing run, which only this call
@@ -3767,6 +3794,7 @@ const make = Effect.gen(function* () {
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+              ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
               // Async delegations wake the parent on every child terminal; wait
               // delegations deliver through the blocking tool call until `awaitTask`
               // gives up the wait (timeout, cancelled call) and upgrades the wake.

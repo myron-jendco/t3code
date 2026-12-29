@@ -8,7 +8,6 @@ import {
   filterCoordinatorOverviewRows,
   mergeCoordinatorProjectThreads,
   MODEL_ROUTER_PLAYBOOK,
-  MODEL_ROUTER_V2_ROWS,
   resolveCoordinatorWorkerPool,
   type CoordinatorArtifactItem,
   type CoordinatorOverviewRow,
@@ -55,6 +54,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ClockIcon,
+  DownloadIcon,
   FileCode2Icon,
   FileDiffIcon,
   FilesIcon,
@@ -119,7 +119,10 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { AgentElapsed } from "./AgentElapsed";
 import { CoordinatorContextPanel } from "./CoordinatorContextPanel";
+import { CoordinatorIssuesSection } from "./CoordinatorIssuesSection";
+import { CoordinatorRoutingPolicyEditor } from "./CoordinatorRoutingPolicyEditor";
 import { CoordinatorSchedulesTab } from "./CoordinatorSchedulesTab";
+import { CoordinatorSessionImportDialog } from "./CoordinatorSessionImportDialog";
 import { CoordinatorUsageSection } from "./CoordinatorUsageSection";
 import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
@@ -838,149 +841,158 @@ function CoordinatorPullRequestsList(props: {
   });
   const [busyWatchKey, setBusyWatchKey] = useState<string | null>(null);
 
-  if (props.pullRequests.length === 0) {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-        <PullRequestGlyph.pullRequest className="size-6 text-muted-foreground/50" />
-        <p className="font-medium text-foreground text-sm">
-          <T>No pull requests yet</T>
-        </p>
-        <p className="max-w-60 text-muted-foreground text-xs leading-relaxed">
-          <T>Pull requests opened by worker threads will collect here for review.</T>
-        </p>
-      </div>
-    );
-  }
   return (
     <ScrollArea scrollFade className="min-h-0 flex-1">
-      <div role="list" aria-label={gt`Project pull requests`} className="flex flex-col gap-0.5 p-2">
-        {props.pullRequests.map((entry) => {
-          const snapshot = entry.link.snapshot;
-          const prTitle = snapshot?.title ?? `#${entry.link.number}`;
-          const stateLabel = snapshot
-            ? snapshot.state === "merged"
-              ? gt`Merged`
-              : snapshot.state === "closed"
-                ? gt`Closed`
-                : snapshot.isDraft
-                  ? gt`Draft`
-                  : snapshot.reviewDecision === "approved"
-                    ? gt`Approved`
-                    : gt`Open`
-            : gt`Open`;
-          const isOpenPr = snapshot == null || snapshot.state === "open";
-          const isWatching = entry.link.watch !== undefined;
-          const checksState = snapshot?.checksState ?? null;
-          const toggleWatch = async () => {
-            if (!props.canOperate || busyWatchKey !== null) return;
-            setBusyWatchKey(entry.key);
-            await watchPullRequest({
-              environmentId: props.threadRef.environmentId,
-              input: {
-                threadId: entry.sourceThreadId,
-                host: entry.link.host,
-                repository: entry.link.repository,
-                number: entry.link.number,
-                watching: !isWatching,
-              },
-            });
-            setBusyWatchKey(null);
-          };
-          return (
-            <div
-              key={entry.key}
-              role="listitem"
-              className="group/pr-row flex w-full items-start gap-1 rounded-lg px-2 py-1.5 transition-colors hover:bg-accent/55"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  if (!props.projectId) return;
-                  useRightPanelStore.getState().openPullRequest(props.threadRef, {
-                    projectId: props.projectId,
-                    repository: entry.link.repository,
-                    number: entry.link.number,
-                    ...(entry.link.host ? { host: entry.link.host } : {}),
-                  });
-                }}
-                className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      {props.pullRequests.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-2 px-6 py-10 text-center">
+          <PullRequestGlyph.pullRequest className="size-6 text-muted-foreground/50" />
+          <p className="font-medium text-foreground text-sm">
+            <T>No pull requests yet</T>
+          </p>
+          <p className="max-w-60 text-muted-foreground text-xs leading-relaxed">
+            <T>Pull requests opened by worker threads will collect here for review.</T>
+          </p>
+        </div>
+      ) : (
+        <div
+          role="list"
+          aria-label={gt`Project pull requests`}
+          className="flex flex-col gap-0.5 p-2"
+        >
+          {props.pullRequests.map((entry) => {
+            const snapshot = entry.link.snapshot;
+            const prTitle = snapshot?.title ?? `#${entry.link.number}`;
+            const stateLabel = snapshot
+              ? snapshot.state === "merged"
+                ? gt`Merged`
+                : snapshot.state === "closed"
+                  ? gt`Closed`
+                  : snapshot.isDraft
+                    ? gt`Draft`
+                    : snapshot.reviewDecision === "approved"
+                      ? gt`Approved`
+                      : gt`Open`
+              : gt`Open`;
+            const isOpenPr = snapshot == null || snapshot.state === "open";
+            const isWatching = entry.link.watch !== undefined;
+            const checksState = snapshot?.checksState ?? null;
+            const toggleWatch = async () => {
+              if (!props.canOperate || busyWatchKey !== null) return;
+              setBusyWatchKey(entry.key);
+              await watchPullRequest({
+                environmentId: props.threadRef.environmentId,
+                input: {
+                  threadId: entry.sourceThreadId,
+                  host: entry.link.host,
+                  repository: entry.link.repository,
+                  number: entry.link.number,
+                  watching: !isWatching,
+                },
+              });
+              setBusyWatchKey(null);
+            };
+            return (
+              <div
+                key={entry.key}
+                role="listitem"
+                className="group/pr-row flex w-full items-start gap-1 rounded-lg px-2 py-1.5 transition-colors hover:bg-accent/55"
               >
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <PullRequestGlyph.pullRequest className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                    {`#${entry.link.number}`}
-                  </span>
-                  <span
-                    className="min-w-0 flex-1 truncate font-medium text-foreground text-sm"
-                    dir={textDirection(prTitle)}
-                  >
-                    {prTitle}
-                  </span>
-                  <span className="shrink-0 text-2xs text-muted-foreground">{stateLabel}</span>
-                </div>
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
-                  <span className="min-w-0 truncate" dir={textDirection(entry.sourceTitle)}>
-                    {entry.isCoordinatorThread
-                      ? gt`Coordinator thread`
-                      : formatSubagentDisplayTitle(entry.sourceTitle)}
-                  </span>
-                  {checksState === "passing" ? (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 text-success-foreground">
-                      <CheckCircle2Icon aria-hidden className="size-2.5" />
-                      <T>CI passing</T>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!props.projectId) return;
+                    useRightPanelStore.getState().openPullRequest(props.threadRef, {
+                      projectId: props.projectId,
+                      repository: entry.link.repository,
+                      number: entry.link.number,
+                      ...(entry.link.host ? { host: entry.link.host } : {}),
+                    });
+                  }}
+                  className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <PullRequestGlyph.pullRequest className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                      {`#${entry.link.number}`}
                     </span>
-                  ) : checksState === "failing" ? (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 text-destructive">
-                      <XCircleIcon aria-hidden className="size-2.5" />
-                      <T>CI failing</T>
-                    </span>
-                  ) : checksState === "pending" ? (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 text-info">
-                      <ClockIcon aria-hidden className="size-2.5" />
-                      <T>CI pending</T>
-                    </span>
-                  ) : null}
-                  {snapshot?.additions !== undefined && snapshot?.deletions !== undefined ? (
-                    <span className="ml-auto shrink-0 font-mono tabular-nums">
-                      <span className="text-success-foreground">{`+${snapshot.additions}`}</span>{" "}
-                      <span className="text-destructive-foreground">{`-${snapshot.deletions}`}</span>
-                    </span>
-                  ) : null}
-                </div>
-              </button>
-              {props.canOperate && isOpenPr ? (
-                <SharedTooltipTrigger
-                  label={isWatching ? gt`Stop watching PR` : gt`Watch PR`}
-                  render={
-                    <Button
-                      type="button"
-                      variant={isWatching ? "secondary" : "ghost-muted"}
-                      size="icon-micro"
-                      className="mt-0.5 shrink-0"
-                      aria-label={isWatching ? gt`Stop watching PR` : gt`Watch PR`}
-                      aria-pressed={isWatching}
-                      disabled={busyWatchKey !== null}
-                      onClick={() => void toggleWatch()}
+                    <span
+                      className="min-w-0 flex-1 truncate font-medium text-foreground text-sm"
+                      dir={textDirection(prTitle)}
                     >
-                      {isWatching ? (
-                        <BellIcon aria-hidden className="size-3 text-info" />
-                      ) : (
-                        <BellOffIcon aria-hidden className="size-3" />
-                      )}
-                    </Button>
-                  }
-                />
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
+                      {prTitle}
+                    </span>
+                    <span className="shrink-0 text-2xs text-muted-foreground">{stateLabel}</span>
+                  </div>
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
+                    <span className="min-w-0 truncate" dir={textDirection(entry.sourceTitle)}>
+                      {entry.isCoordinatorThread
+                        ? gt`Coordinator thread`
+                        : formatSubagentDisplayTitle(entry.sourceTitle)}
+                    </span>
+                    {checksState === "passing" ? (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 text-success-foreground">
+                        <CheckCircle2Icon aria-hidden className="size-2.5" />
+                        <T>CI passing</T>
+                      </span>
+                    ) : checksState === "failing" ? (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 text-destructive">
+                        <XCircleIcon aria-hidden className="size-2.5" />
+                        <T>CI failing</T>
+                      </span>
+                    ) : checksState === "pending" ? (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 text-info">
+                        <ClockIcon aria-hidden className="size-2.5" />
+                        <T>CI pending</T>
+                      </span>
+                    ) : null}
+                    {snapshot?.additions !== undefined && snapshot?.deletions !== undefined ? (
+                      <span className="ml-auto shrink-0 font-mono tabular-nums">
+                        <span className="text-success-foreground">{`+${snapshot.additions}`}</span>{" "}
+                        <span className="text-destructive-foreground">{`-${snapshot.deletions}`}</span>
+                      </span>
+                    ) : null}
+                  </div>
+                </button>
+                {props.canOperate && isOpenPr ? (
+                  <SharedTooltipTrigger
+                    label={isWatching ? gt`Stop watching PR` : gt`Watch PR`}
+                    render={
+                      <Button
+                        type="button"
+                        variant={isWatching ? "secondary" : "ghost-muted"}
+                        size="icon-micro"
+                        className="mt-0.5 shrink-0"
+                        aria-label={isWatching ? gt`Stop watching PR` : gt`Watch PR`}
+                        aria-pressed={isWatching}
+                        disabled={busyWatchKey !== null}
+                        onClick={() => void toggleWatch()}
+                      >
+                        {isWatching ? (
+                          <BellIcon aria-hidden className="size-3 text-info" />
+                        ) : (
+                          <BellOffIcon aria-hidden className="size-3" />
+                        )}
+                      </Button>
+                    }
+                  />
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <CoordinatorIssuesSection
+        threadRef={props.threadRef}
+        projectId={props.projectId}
+        canOperate={props.canOperate}
+      />
     </ScrollArea>
   );
 }
 
 function CoordinatorRoutingPlaybookTab(props: {
   readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | null;
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
 }) {
   const m = useMessages();
@@ -1023,6 +1035,12 @@ function CoordinatorRoutingPlaybookTab(props: {
 
         <CoordinatorUsageSection environmentId={props.environmentId} />
 
+        <CoordinatorRoutingPolicyEditor
+          environmentId={props.environmentId}
+          projectId={props.projectId}
+          providers={props.providers}
+        />
+
         <section className="flex flex-col gap-1.5">
           <h3 className="font-medium text-foreground text-xs">
             <T>Orchestrator rules (Model Router v2)</T>
@@ -1047,27 +1065,6 @@ function CoordinatorRoutingPlaybookTab(props: {
               </T>
             </li>
           </ul>
-        </section>
-
-        <section className="flex flex-col gap-2">
-          <h3 className="font-medium text-foreground text-xs">
-            <T>Model-agnostic routing table</T>
-          </h3>
-          <div className="divide-y divide-border/50 rounded-lg border border-border/60 bg-muted/15">
-            {MODEL_ROUTER_V2_ROWS.map((item) => (
-              <div key={item.row} className="flex flex-col gap-0.5 px-3 py-2">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-medium text-foreground text-xs">
-                    {`${item.row}. ${item.displayName}`}
-                  </span>
-                  <span className="shrink-0 font-mono text-2xs text-muted-foreground">
-                    {item.startEffort}
-                  </span>
-                </div>
-                <p className="text-2xs text-muted-foreground leading-snug">{m(item.work)}</p>
-              </div>
-            ))}
-          </div>
         </section>
 
         {MODEL_ROUTER_PLAYBOOK.map((provider) => {
@@ -1190,6 +1187,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
     readonly htmlRender: HtmlRenderReference;
     readonly sourceThreadId: ThreadId;
   } | null>(null);
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
   const workerInspection = useProjectWorkerInspection(
@@ -1422,17 +1420,36 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
                 <T>Beta</T>
               </Badge>
             </div>
-            {coordinatorOverview.totalCount > 0 ? (
-              <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                {gt`${plural(
-                  { count: coordinatorOverview.totalCount },
-                  {
-                    one: part`${{ count: coordinatorOverview.totalCount }} thread`,
-                    other: part`${{ count: coordinatorOverview.totalCount }} threads`,
-                  },
-                )}`}
-              </span>
-            ) : null}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {coordinatorOverview.totalCount > 0 ? (
+                <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                  {gt`${plural(
+                    { count: coordinatorOverview.totalCount },
+                    {
+                      one: part`${{ count: coordinatorOverview.totalCount }} thread`,
+                      other: part`${{ count: coordinatorOverview.totalCount }} threads`,
+                    },
+                  )}`}
+                </span>
+              ) : null}
+              {currentProject ? (
+                <SharedTooltipTrigger
+                  label={gt`Import CLI sessions`}
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost-muted"
+                      size="icon-micro"
+                      data-coordinator-import-sessions=""
+                      aria-label={gt`Import CLI sessions`}
+                      onClick={() => setImportDialogOpen(true)}
+                    >
+                      <DownloadIcon className="size-3.5" />
+                    </Button>
+                  }
+                />
+              ) : null}
+            </div>
           </div>
 
           <div
@@ -1513,7 +1530,11 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
             projectId={currentThread?.projectId ?? null}
           />
         ) : activeTab === "routing" ? (
-          <CoordinatorRoutingPlaybookTab environmentId={environmentId} providers={providers} />
+          <CoordinatorRoutingPlaybookTab
+            environmentId={environmentId}
+            projectId={currentThread?.projectId ?? null}
+            providers={providers}
+          />
         ) : loadingEmpty ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
             <Spinner size="sm" />
@@ -1916,6 +1937,12 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
             onClose={() => setActiveHtmlArtifact(null)}
           />
         ) : null}
+        <CoordinatorSessionImportDialog
+          open={importDialogOpen}
+          onOpenChange={setImportDialogOpen}
+          environmentId={environmentId}
+          project={currentProject}
+        />
       </div>
     </TooltipProvider>
   );

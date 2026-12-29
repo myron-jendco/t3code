@@ -16,6 +16,7 @@ import {
   ChevronDownIcon,
   LayersIcon,
   PanelRightIcon,
+  SettingsIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -24,16 +25,19 @@ import {
   useDescendantSubagentShells,
   useHiddenThreadKeys,
   useProjectLatestAssistantText,
+  useProjects,
   useQuietThreadProjection,
   useQuietThreadShell,
   useReopenedRemoteTasks,
   useVisibleThreadShells,
 } from "~/state/entities";
+import { useEnvironmentProvidersIgnoringCheckedAt } from "~/state/environments";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { useUiStateStore } from "~/uiStateStore";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { CoordinatorInboxDigestContent } from "./CoordinatorInboxDigest";
+import { CoordinatorProjectSettingsDialog } from "./CoordinatorProjectSettingsDialog";
 
 export function CoordinatorHeaderStrip(props: {
   readonly threadRef: ScopedThreadRef;
@@ -51,9 +55,20 @@ export function CoordinatorHeaderStrip(props: {
   const visibleThreadShells = useVisibleThreadShells();
   const hiddenKeys = useHiddenThreadKeys();
   const reopenedRemoteTasks = useReopenedRemoteTasks(props.threadRef);
+  const allProjects = useProjects();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const [digestExpanded, setDigestExpanded] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const currentProjectId = currentShell?.projectId ?? projection?.thread.projectId ?? null;
+  const currentProject =
+    currentProjectId !== null
+      ? (allProjects.find(
+          (candidate) =>
+            candidate.environmentId === environmentId && candidate.id === currentProjectId,
+        ) ?? null)
+      : null;
+  const providers = providersByEnvironment.get(environmentId);
   const projectKey = currentProjectId !== null ? `${environmentId}:${currentProjectId}` : null;
   const notificationPreset = useUiStateStore((state) =>
     projectKey === null
@@ -273,6 +288,17 @@ export function CoordinatorHeaderStrip(props: {
 
           <Button
             type="button"
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={gt`Project settings`}
+            data-coordinator-settings-trigger=""
+            onClick={() => setSettingsOpen(true)}
+          >
+            <SettingsIcon aria-hidden className="size-3.5 text-muted-foreground" />
+          </Button>
+
+          <Button
+            type="button"
             size="xs"
             variant={props.overviewOpen ? "secondary" : "ghost"}
             onClick={props.onToggleOverview}
@@ -300,6 +326,15 @@ export function CoordinatorHeaderStrip(props: {
           onOpenThread={props.onOpenThread}
         />
       ) : null}
+
+      <CoordinatorProjectSettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        threadRef={props.threadRef}
+        project={currentProject}
+        providers={providers}
+        overview={overview}
+      />
     </div>
   );
 }

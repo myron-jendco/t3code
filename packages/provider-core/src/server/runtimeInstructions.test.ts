@@ -139,4 +139,34 @@ describe("buildRuntimeInstructions", () => {
     const block = workerPrompt.slice(workerPrompt.indexOf("<coordinator_workstream_delegation>"));
     assert.isBelow(new TextEncoder().encode(block).length, 4000);
   });
+
+  it("emits per-project Coordinator routing overrides within the Codex byte cap", () => {
+    const base = { runtimeMode: "full-access", interactionMode: "coordinator" } as const;
+    const prompt = buildRuntimeInstructions({
+      harness: "Codex",
+      pullRequestLinking: false,
+      runtimePolicy: {
+        ...base,
+        cwd: "/work/app",
+        coordinatorRoutingPolicy: {
+          maxParallelWorkers: 4,
+          defaultWorkerRuntimeMode: "auto-accept-edits",
+          monthlySpendBudgetUsd: 75,
+          rowOverrides: {
+            "7": { model: "claude-sonnet-5-6", effort: "high" },
+            "9": { effort: "medium" },
+          },
+        },
+      },
+    });
+    assert.include(prompt, "<coordinator_project_policy>");
+    assert.include(prompt, "Max concurrent delegated workers: 4");
+    assert.include(prompt, "Default worker runtimeMode: auto-accept-edits");
+    assert.include(prompt, "Monthly spend budget guardrail: $75.00 USD");
+    assert.include(prompt, "Model Router Row 7 override: model=claude-sonnet-5-6, effort=high");
+    assert.include(prompt, "Model Router Row 9 override: effort=medium");
+    assert.include(prompt, "</coordinator_project_policy>");
+    const block = prompt.slice(prompt.indexOf("<coordinator_project_policy>"));
+    assert.isBelow(new TextEncoder().encode(block).length, 4000);
+  });
 });

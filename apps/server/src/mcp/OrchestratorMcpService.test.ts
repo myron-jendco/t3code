@@ -6,8 +6,10 @@ import {
   ContextTransferId,
   EnvironmentId,
   EventId,
+  GitRefName,
   MessageId,
   NodeId,
+  NonBlankString,
   ScheduledTaskId,
   ProjectId,
   ProviderSessionId,
@@ -2813,6 +2815,100 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           ),
         );
       }),
+  );
+
+  it.effect("passes explicit baseRef, repositories, and outputSchema through delegate_task", () =>
+    Effect.gen(function* () {
+      const workspaceRoot = "/work/several-repos";
+      const commands: Array<OrchestrationV2ServerCommand> = [];
+      const task = makeSubagent({
+        id: taskId,
+        threadId: parentThreadId,
+        childThreadId,
+        providerInstanceId: codexInstanceId,
+        model: "gpt-5.4",
+        status: "running",
+      });
+      const outputSchema = {
+        type: "object",
+        properties: { verdict: { type: "string" } },
+        required: ["verdict"],
+      };
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* service
+          .delegateTask(scope, {
+            task: "Audit repo-a and return JSON verdict.",
+            isolation: "worktree",
+            baseRef: GitRefName.make("origin/release-2"),
+            repositories: [NonBlankString.make("repo-a")],
+            outputSchema,
+            mode: "async",
+            clientRequestId: "delegate-base-ref-repos-schema",
+          })
+          .pipe(Effect.result);
+        assert.isTrue(
+          Result.isSuccess(result),
+          `delegate_task failed: ${Result.isFailure(result) ? result.failure.message : ""}`,
+        );
+        const dispatched = commands[0] as {
+          workspaceStrategy?: object;
+          outputSchema?: unknown;
+        };
+        assert.deepInclude(dispatched.workspaceStrategy ?? {}, {
+          baseRef: "origin/release-2",
+          repositories: [{ path: `${workspaceRoot}/repo-a` }],
+        });
+        assert.deepEqual(dispatched.outputSchema, outputSchema);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            providers: [
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+            ],
+            adapterInstanceIds: [codexInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: (threadId) =>
+                  Effect.succeed(
+                    threadId === parentThreadId
+                      ? parentProjection(commands.length > 0 ? [task] : [])
+                      : childProjection,
+                  ),
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    commands.push(command);
+                    return {
+                      sequence: 1,
+                      storedEvents: [subagentUpdatedEvent(1, task)],
+                    };
+                  }),
+              }),
+            wrapProjects: (real) =>
+              ProjectService.ProjectService.of({
+                ...real,
+                getById: () =>
+                  Effect.succeedSome(
+                    makeProject({ id: projectId, title: "parent", workspaceRoot }),
+                  ),
+              }),
+            wrapThreadLaunch: (real) =>
+              ThreadLaunchService.ThreadLaunchService.of({
+                ...real,
+                isNonGitProject: () => Effect.succeed(true),
+                childWorktreeRepositories: () =>
+                  Effect.succeed([{ path: `${workspaceRoot}/repo-a` }]),
+              }),
+          }),
+        ),
+      );
+    }),
   );
 
   // docs/user/multi-repo-projects.md: each repository starts from the thread's base branch

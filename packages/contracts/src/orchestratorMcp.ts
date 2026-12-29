@@ -11,6 +11,7 @@ import {
   IsoDateTime,
   MessageId,
   NodeId,
+  NonBlankString,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -205,7 +206,25 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
+        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit (or `baseRef`), for a separate checkout or PR per child. Uncommitted edits stay out.",
+    }),
+  ),
+  baseRef: Schema.optional(
+    GitRefName.annotate({
+      description:
+        "Worktree isolation only: explicit branch, tag, or commit SHA to base the child worktree on instead of the parent checkout's HEAD.",
+    }),
+  ),
+  repositories: Schema.optional(
+    Schema.Array(NonBlankString).check(Schema.isMaxLength(8)).annotate({
+      description:
+        "Worktree isolation only: relative Git folder paths in a multi-repo project to give isolated worktrees (up to 8).",
+    }),
+  ),
+  outputSchema: Schema.optional(
+    Schema.Record(Schema.String, Schema.Json).annotate({
+      description:
+        "JSON Schema for structured data the child must submit via `t3_submit_output`, returned as `output` on the task result.",
     }),
   ),
   mode: Schema.optional(
@@ -321,6 +340,10 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   executedModel: Schema.optional(OrchestratorMcpExecutedModel),
   options: Schema.optional(Schema.Array(ProviderOptionSelection)),
   summary: Schema.NullOr(Schema.String),
+  output: Schema.optional(Schema.Json).annotate({
+    description:
+      "Structured JSON submitted by the child via `t3_submit_output` when `outputSchema` was requested.",
+  }),
   resultContextTransferId: Schema.NullOr(ContextTransferId),
   hasPendingQuestion: Schema.Boolean.annotate({
     description:

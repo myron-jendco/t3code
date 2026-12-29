@@ -203,9 +203,9 @@ export const layerFromProjectStore: Layer.Layer<
         const readSettingsAndEnvironment = serverSettings.getSettings.pipe(
           Effect.orElseSucceed(() => null),
           Effect.flatMap((settings) => {
-            const pinnedContextFiles =
-              settings?.projectSettingsOverrides[input.thread.projectId]
-                ?.coordinatorPinnedContextFiles ?? [];
+            const projectOverride = settings?.projectSettingsOverrides[input.thread.projectId];
+            const pinnedContextFiles = projectOverride?.coordinatorPinnedContextFiles ?? [];
+            const coordinatorRoutingPolicy = projectOverride?.coordinatorRoutingPolicy;
             const instanceSetsToken = (
               settings?.providerInstances[input.modelSelection.instanceId]?.environment ?? []
             ).some((variable) => variable.name === "GH_TOKEN" || variable.name === "GITHUB_TOKEN");
@@ -213,17 +213,22 @@ export const layerFromProjectStore: Layer.Layer<
               instanceSetsToken
                 ? Effect.succeed({} as Record<string, never>)
                 : agentEnvironment.forCheckout(cwd)
-            ).pipe(Effect.map((environment) => ({ environment, pinnedContextFiles })));
+            ).pipe(
+              Effect.map((environment) => ({
+                environment,
+                pinnedContextFiles,
+                coordinatorRoutingPolicy,
+              })),
+            );
           }),
         );
-        const [workspace, { environment, pinnedContextFiles }] = yield* Effect.all(
-          [readWorkspace, readSettingsAndEnvironment],
-          { concurrency: 2 },
-        );
+        const [workspace, { environment, pinnedContextFiles, coordinatorRoutingPolicy }] =
+          yield* Effect.all([readWorkspace, readSettingsAndEnvironment], { concurrency: 2 });
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
           ...(pinnedContextFiles.length === 0 ? {} : { pinnedContextFiles }),
+          ...(coordinatorRoutingPolicy === undefined ? {} : { coordinatorRoutingPolicy }),
           ...(Object.keys(environment).length === 0 ? {} : { environment }),
         });
       }),

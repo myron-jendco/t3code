@@ -211,11 +211,17 @@ function isT3RuntimeBlock(text: string): boolean {
     "</pinned_project_context>",
   );
   if (afterPinned === null) return false;
+  const afterDelegation = skipSection(
+    afterPinned,
+    "<coordinator_workstream_delegation>",
+    "</coordinator_workstream_delegation>",
+  );
+  if (afterDelegation === null) return false;
   return (
     skipSection(
-      afterPinned,
-      "<coordinator_workstream_delegation>",
-      "</coordinator_workstream_delegation>",
+      afterDelegation,
+      "<coordinator_project_policy>",
+      "</coordinator_project_policy>",
     ) === ""
   );
 }

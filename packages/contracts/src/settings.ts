@@ -1355,6 +1355,22 @@ export const ProjectProviderInstanceOverride = Schema.Struct({
 });
 export type ProjectProviderInstanceOverride = typeof ProjectProviderInstanceOverride.Type;
 
+export const CoordinatorRoutingRowOverride = Schema.Struct({
+  model: Schema.optionalKey(TrimmedString),
+  effort: Schema.optionalKey(Schema.Literals(["low", "medium", "high"])),
+});
+export type CoordinatorRoutingRowOverride = typeof CoordinatorRoutingRowOverride.Type;
+
+export const CoordinatorRoutingPolicy = Schema.Struct({
+  rowOverrides: Schema.optionalKey(Schema.Record(Schema.String, CoordinatorRoutingRowOverride)),
+  maxParallelWorkers: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16 })),
+  ),
+  defaultWorkerRuntimeMode: Schema.optionalKey(RuntimeMode),
+  monthlySpendBudgetUsd: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+});
+export type CoordinatorRoutingPolicy = typeof CoordinatorRoutingPolicy.Type;
+
 /** Absent keys inherit; null is a value for nullable settings.
  * providerInstances overrides fields per instance; other keys replace the whole setting. */
 export const ProjectSettingsOverrides = Schema.Struct({
@@ -1393,8 +1409,13 @@ export const ProjectSettingsOverrides = Schema.Struct({
   disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
   /** Project-relative file paths pinned in the Coordinator Context tab and injected into turns. */
   coordinatorPinnedContextFiles: Schema.optionalKey(Schema.Array(TrimmedString)),
+  /** Per-project Model Router overrides and worker guardrails edited in Coordinator Routing/Settings. */
+  coordinatorRoutingPolicy: Schema.optionalKey(CoordinatorRoutingPolicy),
 } satisfies Record<
-  ProjectScopedServerSettingKey | "providerInstances" | "coordinatorPinnedContextFiles",
+  | ProjectScopedServerSettingKey
+  | "providerInstances"
+  | "coordinatorPinnedContextFiles"
+  | "coordinatorRoutingPolicy",
   unknown
 >);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;

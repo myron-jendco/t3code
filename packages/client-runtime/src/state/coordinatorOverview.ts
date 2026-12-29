@@ -1283,3 +1283,76 @@ export function filterAndSortCoordinatorProjects(
     return parseTimestamp(right.lastActivityAt) - parseTimestamp(left.lastActivityAt);
   });
 }
+
+export interface CoordinatorSuggestedThread {
+  readonly id: string;
+  readonly title: string;
+  readonly prompt: string;
+  readonly modelHint: string | null;
+}
+
+/**
+ * Extracts clickable "Suggested threads" cards from a Coordinator response when the model emits
+ * either a fenced ```suggested-threads JSON array or a `### Suggested threads` bullet section.
+ */
+export function parseCoordinatorSuggestedThreads(
+  text: string | null | undefined,
+): ReadonlyArray<CoordinatorSuggestedThread> {
+  if (!text || text.trim().length === 0) return [];
+  const results: CoordinatorSuggestedThread[] = [];
+  const seen = new Set<string>();
+
+  const pushSuggestion = (title: string, prompt: string, modelHint: string | null) => {
+    const cleanTitle = title.trim();
+    const cleanPrompt = prompt.trim();
+    if (cleanTitle.length === 0 || cleanPrompt.length === 0) return;
+    const key = cleanTitle.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    results.push({
+      id: `suggested:${results.length + 1}:${key.slice(0, 32)}`,
+      title: cleanTitle,
+      prompt: cleanPrompt,
+      modelHint: modelHint?.trim() || null,
+    });
+  };
+
+  const fencedMatches = text.matchAll(/```suggested-threads\s*\n([\s\S]*?)```/gi);
+  for (const match of fencedMatches) {
+    try {
+      const parsed: unknown = JSON.parse(match[1] ?? "");
+      if (!Array.isArray(parsed)) continue;
+      for (const item of parsed) {
+        if (typeof item !== "object" || item === null) continue;
+        const record = item as Record<string, unknown>;
+        if (typeof record.title === "string" && typeof record.prompt === "string") {
+          pushSuggestion(
+            record.title,
+            record.prompt,
+            typeof record.model === "string" ? record.model : null,
+          );
+        }
+      }
+    } catch {
+      // Ignore malformed suggestion fences.
+    }
+  }
+
+  if (results.length > 0) return results.slice(0, 8);
+
+  const headingMatch = /(?:^|\n)#{2,4}\s+Suggested threads\s*\n([\s\S]*?)(?=\n#{1,4}\s|$)/i.exec(
+    text,
+  );
+  if (headingMatch?.[1]) {
+    for (const rawLine of headingMatch[1].split(/\r?\n/)) {
+      const bullet = /^\s*(?:[-*]|\d+\.)\s+\*\*([^*]{2,90})\*\*\s*[:-]\s*(.{8,360})$/.exec(
+        rawLine.trim(),
+      );
+      if (bullet?.[1] && bullet[2]) {
+        pushSuggestion(bullet[1], bullet[2], null);
+      }
+    }
+  }
+
+  return results.slice(0, 8);
+}

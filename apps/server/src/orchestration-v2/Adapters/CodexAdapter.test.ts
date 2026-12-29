@@ -318,6 +318,25 @@ describe("CodexAdapter runtime policy", () => {
     }),
   );
 
+  it.effect("enforces a read-only sandbox for Codex coordinator turns", () =>
+    Effect.gen(function* () {
+      const coordinatorParams = yield* CodexAdapter.buildCodexTurnStartParams({
+        nativeThreadId: "native-coordinator-thread",
+        codexInput: [{ type: "text", text: "coordinate" }],
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "coordinator",
+          cwd: "/work/app",
+        },
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5.4",
+        },
+      });
+      assert.deepEqual(coordinatorParams.sandboxPolicy, { type: "readOnly" });
+    }),
+  );
+
   it.effect("grants a multi-folder thread's other folders only to a writable sandbox", () =>
     Effect.gen(function* () {
       const workspace = {
