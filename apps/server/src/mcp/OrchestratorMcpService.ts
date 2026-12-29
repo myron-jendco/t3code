@@ -4715,6 +4715,30 @@ const make = Effect.gen(function* () {
           `clientRequestId ${input.clientRequestId} was already used for a different message, so this message was not sent. Use a new clientRequestId.`,
         );
       }
+      const queueNext =
+        input.mode === "queue" &&
+        !input.freshContext &&
+        input.outputSchema === undefined &&
+        input.threadId !== parent?.thread.id
+          ? orchestratorMcpQueueSendNext(result.delivery, {
+              ...(scope.client?.linked === true ? { environmentId: scope.environmentId } : {}),
+              threadId: input.threadId,
+              queuedRunId: result.run.id,
+            })
+          : undefined;
+      // Sending to one of the caller's own delegated child threads starts/joins a tracked task
+      // that wakes the parent automatically, so expose the same async `next` hint as `delegate_task`.
+      const childFollowupWakeNext =
+        queueNext === undefined &&
+        scope.client?.linked !== true &&
+        parent !== undefined &&
+        target.thread.lineage.relationshipToParent === "subagent" &&
+        target.thread.lineage.parentThreadId === parent.thread.id &&
+        result.run.delegatedTaskId !== undefined &&
+        !ThreadManagementService.isTerminalRunStatus(result.run.status)
+          ? ORCHESTRATOR_MCP_RUNNING_TASK_NEXT
+          : undefined;
+      const next = queueNext ?? childFollowupWakeNext;
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),
@@ -4725,18 +4749,7 @@ const make = Effect.gen(function* () {
         delivery: result.delivery,
         ...(result.read === undefined ? {} : { read: result.read }),
         // Fresh and result-asking sends always wait for their own turn, so nothing can deliver them sooner.
-        ...(input.mode === "queue" &&
-        !input.freshContext &&
-        input.outputSchema === undefined &&
-        input.threadId !== parent?.thread.id
-          ? {
-              next: orchestratorMcpQueueSendNext(result.delivery, {
-                ...(scope.client?.linked === true ? { environmentId: scope.environmentId } : {}),
-                threadId: input.threadId,
-                queuedRunId: result.run.id,
-              }),
-            }
-          : {}),
+        ...(next === undefined ? {} : { next }),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
