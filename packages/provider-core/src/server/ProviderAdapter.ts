@@ -84,6 +84,8 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   workspace: Schema.optional(ProviderAdapterRuntimeWorkspace),
   /** Project-relative context files pinned in the Coordinator Context tab. */
   pinnedContextFiles: Schema.optional(Schema.Array(Schema.String)),
+  /** True for direct depth-1 workstream threads delegated by a Project Coordinator. */
+  coordinatorWorkstreamChild: Schema.optional(Schema.Boolean),
   /**
    * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
    * login Settings chose for its repository. Secret until the adapter hands them to a process.

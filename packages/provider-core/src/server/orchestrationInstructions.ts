@@ -199,11 +199,23 @@ function isT3RuntimeBlock(text: string): boolean {
   );
   if (rest === null) return false;
   const feedback = FEEDBACK_LINES.find((line) => rest.startsWith(line)) ?? "";
+  const afterFolders = skipSection(
+    rest.slice(feedback.length).trimStart(),
+    "<workspace_folders>",
+    "</workspace_folders>",
+  );
+  if (afterFolders === null) return false;
+  const afterPinned = skipSection(
+    afterFolders,
+    "<pinned_project_context>",
+    "</pinned_project_context>",
+  );
+  if (afterPinned === null) return false;
   return (
     skipSection(
-      rest.slice(feedback.length).trimStart(),
-      "<workspace_folders>",
-      "</workspace_folders>",
+      afterPinned,
+      "<coordinator_workstream_delegation>",
+      "</coordinator_workstream_delegation>",
     ) === ""
   );
 }

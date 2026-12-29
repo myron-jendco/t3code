@@ -1,5 +1,6 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 
+import { COORDINATOR_WORKSTREAM_CHILD_DELEGATION_BLOCK } from "./modelRouterCoordinator.ts";
 import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
 
 /** Omit feedback instructions when the tool is disabled. */
@@ -24,9 +25,12 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** Adds the folder list of a multi-folder thread and any pinned project context files. */
+  /** Adds the folder list of a multi-folder thread, pinned context files, and Coordinator workstream delegation rules. */
   readonly runtimePolicy?:
-    | Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace" | "pinnedContextFiles">
+    | Pick<
+        ProviderAdapterRuntimePolicy,
+        "cwd" | "workspace" | "pinnedContextFiles" | "coordinatorWorkstreamChild"
+      >
     | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
@@ -78,9 +82,12 @@ function folderLabel(name: string): string {
 const folderPath = (value: string) =>
   value.replaceAll(LINE_BREAKING, "?").replaceAll("<", "‹").replaceAll(">", "›");
 
-/** Lists a multi-folder thread's folders and any server-persisted pinned project context files. */
+/** Lists a multi-folder thread's folders, pinned context files, and Coordinator workstream child routing rules. */
 export function buildWorkspaceInstructions(
-  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace" | "pinnedContextFiles">,
+  runtimePolicy: Pick<
+    ProviderAdapterRuntimePolicy,
+    "cwd" | "workspace" | "pinnedContextFiles" | "coordinatorWorkstreamChild"
+  >,
 ): string {
   const sections: Array<string> = [];
   const workspace = runtimePolicy.workspace;
@@ -144,6 +151,16 @@ export function buildWorkspaceInstructions(
           ].join("\n"),
         );
       }
+    }
+  }
+
+  if (runtimePolicy.coordinatorWorkstreamChild === true) {
+    const usedBytes = sections.reduce((sum, block) => sum + byteLength(block) + 2, 0);
+    if (
+      usedBytes + byteLength(COORDINATOR_WORKSTREAM_CHILD_DELEGATION_BLOCK) <=
+      WORKSPACE_INSTRUCTIONS_MAX_BYTES
+    ) {
+      sections.push(COORDINATOR_WORKSTREAM_CHILD_DELEGATION_BLOCK);
     }
   }
 

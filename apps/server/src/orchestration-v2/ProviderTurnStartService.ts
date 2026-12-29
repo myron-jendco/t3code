@@ -1129,9 +1129,30 @@ export const layer: Layer.Layer<
       if (projection.thread.deletedAt != null || run.status !== "starting") {
         return;
       }
+      // Direct depth-1 workstream threads spawned by a Coordinator may delegate their own internal
+      // child `delegate_task` subagents (which stay hidden from the top-level Project Threads list)
+      // while automatically inheriting compact Model Router v2 routing rules.
+      const isCoordinatorWorkstreamChild =
+        projection.thread.interactionMode !== "coordinator" &&
+        projection.thread.lineage.relationshipToParent === "subagent" &&
+        projection.thread.lineage.parentThreadId !== null
+          ? (yield* projectionStore
+              .getThread(projection.thread.lineage.parentThreadId)
+              .pipe(Effect.orElseSucceed(() => null)))?.interactionMode === "coordinator"
+          : false;
       const resolvePolicy = runtimePolicy
         .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
-        .pipe(Effect.result);
+        .pipe(
+          Effect.map((policy) =>
+            isCoordinatorWorkstreamChild
+              ? ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+                  ...policy,
+                  coordinatorWorkstreamChild: true,
+                })
+              : policy,
+          ),
+          Effect.result,
+        );
       // A project can gain folders while queued. Check the actual grants before any startup
       // writes and use that same policy so a removed folder stays revoked.
       const sharedPolicy = sharedPaths ? yield* resolvePolicy : undefined;

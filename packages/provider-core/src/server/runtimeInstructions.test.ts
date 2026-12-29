@@ -119,4 +119,24 @@ describe("buildRuntimeInstructions", () => {
     assert.include(block, "Not listed:");
     assert.isBelow(new TextEncoder().encode(block).length, 4000);
   });
+
+  it("emits compact Model Router v2 sub-delegation rules for direct Coordinator workstream children", () => {
+    const base = { runtimeMode: "full-access", interactionMode: "default" } as const;
+    const workerPrompt = buildRuntimeInstructions({
+      harness: "Codex",
+      pullRequestLinking: false,
+      runtimePolicy: {
+        ...base,
+        cwd: "/work/app",
+        coordinatorWorkstreamChild: true,
+      },
+    });
+    assert.include(workerPrompt, "<coordinator_workstream_delegation>");
+    assert.include(workerPrompt, "gpt-6-luna");
+    assert.include(workerPrompt, "gpt-6.2-sol");
+    assert.include(workerPrompt, "gpt-6.3-astra");
+    assert.include(workerPrompt, "</coordinator_workstream_delegation>");
+    const block = workerPrompt.slice(workerPrompt.indexOf("<coordinator_workstream_delegation>"));
+    assert.isBelow(new TextEncoder().encode(block).length, 4000);
+  });
 });
