@@ -1,6 +1,7 @@
 import {
   deriveCoordinatorInboxDigest,
   deriveCoordinatorOverview,
+  mergeCoordinatorProjectThreads,
 } from "@t3tools/client-runtime/state/coordinator-overview";
 import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -16,6 +17,7 @@ import {
   useQuietThreadProjection,
   useQuietThreadShell,
   useReopenedRemoteTasks,
+  useVisibleThreadShells,
 } from "~/state/entities";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { Button } from "../ui/button";
@@ -34,21 +36,41 @@ export function CoordinatorHeaderStrip(props: {
   const projection = useQuietThreadProjection(props.threadRef)?.projection ?? null;
   const currentShell = useQuietThreadShell(props.threadRef);
   const descendantShells = useDescendantSubagentShells(props.threadRef);
+  const visibleThreadShells = useVisibleThreadShells();
   const hiddenKeys = useHiddenThreadKeys();
   const reopenedRemoteTasks = useReopenedRemoteTasks(props.threadRef);
   const [digestExpanded, setDigestExpanded] = useState(false);
+
+  const currentProjectId = currentShell?.projectId ?? projection?.thread.projectId ?? null;
+  const projectShells = visibleThreadShells
+    .filter(
+      (shell) =>
+        shell.environmentId === environmentId &&
+        currentProjectId !== null &&
+        shell.projectId === currentProjectId,
+    )
+    .map((shell) => shell.source);
+  const isThreadHidden = (targetId: ThreadId) =>
+    hiddenKeys.has(threadKey({ environmentId, threadId: targetId }));
 
   const subagents = deriveThreadSubagentsOverview({
     currentThreadId: threadId,
     projection,
     shells: descendantShells,
     reopenedRemoteTaskIds: reopenedRemoteTasks,
-    isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
+    isThreadHidden,
     childShellsComplete: true,
     resolve: m,
   });
+  const mergedRows = mergeCoordinatorProjectThreads({
+    existingRows: subagents.rows,
+    coordinatorThreadId: threadId,
+    projectId: currentProjectId,
+    projectShells,
+    isThreadHidden,
+  });
   const overview = deriveCoordinatorOverview({
-    rows: subagents.rows,
+    rows: mergedRows,
     parentThread: currentShell?.source ?? projection?.thread ?? null,
   });
   const digest = deriveCoordinatorInboxDigest(overview);

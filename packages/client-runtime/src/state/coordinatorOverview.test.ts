@@ -14,6 +14,7 @@ import {
   extractModelSelectionEffort,
   filterAndSortCoordinatorProjects,
   filterCoordinatorOverviewRows,
+  mergeCoordinatorProjectThreads,
   resolveCoordinatorWorkerPool,
 } from "./coordinatorOverview.ts";
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
@@ -464,5 +465,106 @@ describe("coordinatorOverview", () => {
     const searchFiltered = filterAndSortCoordinatorProjects(cards, "reviews", "recent");
     assert.equal(searchFiltered.length, 1);
     assert.equal(searchFiltered[0]?.project.id, ProjectId.make("p-beta"));
+  });
+
+  it("merges top-level and launched project threads while excluding nested subagents and duplicates", () => {
+    const coordId = ThreadId.make("coord-1");
+    const existingWorker = makeRow("worker-1", { active: true, status: "running" });
+
+    const launchedThread = makeChildShell("mcp:launched-1", {
+      projectId: ProjectId.make("proj-1"),
+      title: "10WH — Runtime performance",
+      interactionMode: "default",
+      status: "idle",
+      activityRunStatus: null,
+      runningSubagentCount: 6,
+      deletedAt: null,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: ThreadId.make("mcp:launched-1"),
+      } as never,
+    });
+
+    const nestedSubagentOfLaunched = makeChildShell("thread:subagent:nested-1", {
+      projectId: ProjectId.make("proj-1"),
+      interactionMode: "default",
+      status: "running",
+      deletedAt: null,
+      lineage: {
+        parentThreadId: ThreadId.make("mcp:launched-1"),
+        relationshipToParent: "subagent",
+        rootThreadId: ThreadId.make("mcp:launched-1"),
+      } as never,
+    });
+
+    const duplicateExisting = makeChildShell("worker-1", {
+      projectId: ProjectId.make("proj-1"),
+      interactionMode: "default",
+      status: "running",
+      deletedAt: null,
+      lineage: {
+        parentThreadId: coordId,
+        relationshipToParent: "subagent",
+        rootThreadId: coordId,
+      } as never,
+    });
+
+    const otherCoordinator = makeChildShell("coord-2", {
+      projectId: ProjectId.make("proj-1"),
+      interactionMode: "coordinator",
+      status: "idle",
+      deletedAt: null,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: ThreadId.make("coord-2"),
+      } as never,
+    });
+
+    const otherProjectThread = makeChildShell("other-proj-thread", {
+      projectId: ProjectId.make("proj-2"),
+      interactionMode: "default",
+      status: "running",
+      deletedAt: null,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: ThreadId.make("other-proj-thread"),
+      } as never,
+    });
+
+    const merged = mergeCoordinatorProjectThreads({
+      existingRows: [existingWorker],
+      coordinatorThreadId: coordId,
+      projectId: ProjectId.make("proj-1"),
+      projectShells: [
+        launchedThread,
+        nestedSubagentOfLaunched,
+        duplicateExisting,
+        otherCoordinator,
+        otherProjectThread,
+      ],
+    });
+
+    assert.equal(merged.length, 2);
+    assert.equal(merged[0]?.childThreadId, ThreadId.make("worker-1"));
+    assert.equal(merged[1]?.childThreadId, ThreadId.make("mcp:launched-1"));
+    assert.equal(merged[1]?.active, true);
+    assert.equal(merged[1]?.status, "running");
+    assert.equal(merged[1]?.childCount, 6);
+
+    const overview = deriveCoordinatorOverview({
+      rows: merged,
+      parentThread: {
+        id: coordId,
+        title: "Coordinator",
+        branch: "main",
+        worktreePath: null,
+        pullRequests: [],
+      },
+    });
+    assert.equal(overview.counts.working, 2);
+    assert.equal(overview.totalCount, 2);
   });
 });

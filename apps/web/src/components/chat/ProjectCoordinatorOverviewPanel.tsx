@@ -6,6 +6,7 @@ import {
   deriveCoordinatorArtifacts,
   deriveCoordinatorOverview,
   filterCoordinatorOverviewRows,
+  mergeCoordinatorProjectThreads,
   MODEL_ROUTER_PLAYBOOK,
   MODEL_ROUTER_V2_ROWS,
   resolveCoordinatorWorkerPool,
@@ -76,6 +77,7 @@ import {
   useQuietThreadShell,
   useReopenedRemoteTasks,
   useServerConfigs,
+  useVisibleThreadShells,
 } from "~/state/entities";
 import { useEnvironmentProvidersIgnoringCheckedAt } from "~/state/environments";
 import { orchestrationEnvironment } from "~/state/orchestration";
@@ -332,7 +334,7 @@ function CoordinatorWorkerRow(props: {
   const timing = toSubagentElapsedInput(row);
   const hasElapsed = deriveSubagentElapsedMs(timing, 0) !== null;
   const shownStatus = status === "idle" && rawSubagent?.parked === true ? "waiting" : status;
-  const stopTarget = resolvePanelSubagentStopTarget({
+  const baseStopTarget = resolvePanelSubagentStopTarget({
     subagent: rawSubagent ?? subagent,
     childThreadId,
     childThread: childShell,
@@ -340,6 +342,16 @@ function CoordinatorWorkerRow(props: {
     canOperate: props.canOperate,
     canOperateWorkflow: props.canOperateWorkflow,
   });
+  const stopTarget: PanelSubagentStopTarget | null =
+    baseStopTarget ??
+    (active &&
+    childThreadId !== null &&
+    childShell !== null &&
+    props.canOperate &&
+    subagent === null
+      ? { kind: "thread", input: { threadId: childThreadId } }
+      : null);
+  const runningNestedSubagentCount = childShell?.runningSubagentCount ?? 0;
   const stopKey =
     stopTarget?.kind === "workflow"
       ? stopTarget.input.subagentId
@@ -431,7 +443,11 @@ function CoordinatorWorkerRow(props: {
           </p>
         ) : null}
 
-        {modelLabel || primaryPullRequest || mergedPullRequestCount > 0 || branchLabel ? (
+        {modelLabel ||
+        primaryPullRequest ||
+        mergedPullRequestCount > 0 ||
+        branchLabel ||
+        runningNestedSubagentCount > 0 ? (
           <div className="mt-1 flex min-w-0 flex-col gap-1 border-l border-border/65 pl-2.5 text-2xs text-muted-foreground">
             {primaryPullRequest || mergedPullRequestCount > 0 ? (
               <div className="flex min-w-0 items-center gap-1.5 font-mono text-foreground/80">
@@ -462,11 +478,17 @@ function CoordinatorWorkerRow(props: {
                 ) : null}
               </div>
             ) : null}
-            {modelLabel || branchLabel ? (
+            {modelLabel || branchLabel || runningNestedSubagentCount > 0 ? (
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                 {modelLabel ? (
                   <span className="shrink-0 font-medium text-foreground/75">
                     {effortLabel ? `${modelLabel} · ${effortLabel}` : modelLabel}
+                  </span>
+                ) : null}
+                {runningNestedSubagentCount > 0 ? (
+                  <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums text-info">
+                    <BotIcon aria-hidden className="size-2.5 shrink-0" />
+                    <span>{runningNestedSubagentCount}</span>
                   </span>
                 ) : null}
                 {branchLabel ? (
@@ -947,6 +969,7 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
   const currentShell = useQuietThreadShell(threadRef);
   const descendantShells = useDescendantSubagentShells(threadRef);
+  const visibleThreadShells = useVisibleThreadShells();
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const hiddenKeys = useHiddenThreadKeys();
   const allProjects = useProjects();
@@ -973,17 +996,34 @@ function EnabledProjectCoordinatorOverviewPanel(props: {
   const [collapsedSections, setCollapsedSections] = useState<Readonly<Record<string, boolean>>>({});
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
+  const projectShells = visibleThreadShells
+    .filter(
+      (shell) =>
+        shell.environmentId === environmentId &&
+        currentThread?.projectId !== undefined &&
+        shell.projectId === currentThread.projectId,
+    )
+    .map((shell) => shell.source);
+  const isThreadHidden = (targetId: ThreadId) =>
+    hiddenKeys.has(threadKey({ environmentId, threadId: targetId }));
   const subagentsOverview = deriveThreadSubagentsOverview({
     currentThreadId: threadId,
     projection,
     shells: descendantShells,
     reopenedRemoteTaskIds: reopenedRemoteTasks,
-    isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
+    isThreadHidden,
     childShellsComplete: familyReadState === "settled",
     resolve: m,
   });
+  const mergedRows = mergeCoordinatorProjectThreads({
+    existingRows: subagentsOverview.rows,
+    coordinatorThreadId: threadId,
+    projectId: currentThread?.projectId ?? null,
+    projectShells,
+    isThreadHidden,
+  });
   const coordinatorOverview = deriveCoordinatorOverview({
-    rows: subagentsOverview.rows,
+    rows: mergedRows,
     parentThread: currentShell?.source ?? projection?.thread ?? null,
   });
   const coordinatorArtifacts = deriveCoordinatorArtifacts({

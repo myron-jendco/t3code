@@ -1,8 +1,10 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadShell,
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectEntry } from "@t3tools/contracts/project";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -15,7 +17,11 @@ import type {
   ThreadStructureTurnItem,
 } from "./models.ts";
 import { subagentRequest } from "./threads.ts";
-import type { ThreadSubagentOverviewRow } from "./threadSubagents.ts";
+import {
+  normalizeSubagentStatus,
+  resolveOverviewSubagentStopTarget,
+  type ThreadSubagentOverviewRow,
+} from "./threadSubagents.ts";
 
 /**
  * Triage buckets matching Claude Desktop's Project Coordinator (Beta) Overview pane,
@@ -435,6 +441,110 @@ export function classifyCoordinatorWorkerBucket(input: {
     return { bucket: "ready_for_review", attentionKind: null, primaryPullRequest };
   }
   return { bucket: "resolved", attentionKind: null, primaryPullRequest };
+}
+
+function dateTimeEpochMs(value: DateTime.Utc | null | undefined): number {
+  return value ? DateTime.toEpochMillis(value) : 0;
+}
+
+function projectThreadShellStatus(
+  shell: OrchestrationV2ThreadShell,
+): OrchestrationV2TurnItemStatus {
+  const rawStatus =
+    shell.activityRunStatus ?? (shell.status === "queued" ? "pending" : shell.status);
+  const normalized = normalizeSubagentStatus(rawStatus);
+  if (isOrchestrationV2WorkActive(normalized)) return normalized;
+  const hasLiveSubagents =
+    (shell.runningSubagentCount ?? 0) > 0 ||
+    shell.pendingBackgroundTasks?.some((task) => task.kind === "subagent") === true;
+  return hasLiveSubagents ? "running" : normalized;
+}
+
+/**
+ * Merges same-project top-level threads (such as threads launched via `t3_thread_launch` or
+ * started directly in the project) into a Coordinator's delegated worker rows so the
+ * Project threads panel and header digest reflect all project work like Claude Projects (Beta).
+ */
+export function mergeCoordinatorProjectThreads(input: {
+  readonly existingRows: ReadonlyArray<ThreadSubagentOverviewRow>;
+  readonly coordinatorThreadId: ThreadId;
+  readonly projectId: ProjectId | null;
+  readonly projectShells: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
+}): ReadonlyArray<ThreadSubagentOverviewRow> {
+  if (input.projectId === null || input.projectShells.length === 0) {
+    return input.existingRows;
+  }
+
+  const seenThreadIds = new Set<ThreadId>([input.coordinatorThreadId]);
+  for (const row of input.existingRows) {
+    if (row.childThreadId !== null) seenThreadIds.add(row.childThreadId);
+  }
+
+  const extraRows: ThreadSubagentOverviewRow[] = [];
+  for (const shell of input.projectShells) {
+    if (shell.projectId !== input.projectId) continue;
+    if (seenThreadIds.has(shell.id)) continue;
+    if (shell.deletedAt !== null) continue;
+    if (input.isThreadHidden?.(shell.id) === true) continue;
+    if (shell.lineage.sideChat === true) continue;
+    if (shell.interactionMode === "coordinator") continue;
+    // Nested subagents owned by another top-level project thread stay inside that thread's own view.
+    if (
+      shell.lineage.relationshipToParent === "subagent" &&
+      shell.lineage.parentThreadId !== input.coordinatorThreadId
+    ) {
+      continue;
+    }
+
+    seenThreadIds.add(shell.id);
+    const status = projectThreadShellStatus(shell);
+    const active = isOrchestrationV2WorkActive(status);
+    const startedAt = active
+      ? (shell.activityRunStartedAt ?? shell.latestRunStartedAt ?? shell.createdAt)
+      : (shell.latestRunStartedAt ?? shell.createdAt);
+    const completedAt = active ? null : (shell.latestRunCompletedAt ?? null);
+    const updatedAt = shell.updatedAt ?? completedAt ?? startedAt ?? null;
+    extraRows.push({
+      key: `thread:${shell.id}`,
+      depth: 0,
+      parentThreadId: input.coordinatorThreadId,
+      childThreadId: shell.id,
+      subagent: null,
+      rawSubagent: null,
+      childShell: shell,
+      workflowGroup: null,
+      stopTarget: resolveOverviewSubagentStopTarget({
+        subagent: null,
+        childThreadId: shell.id,
+        childShell: shell,
+        active,
+      }),
+      status,
+      active,
+      subtreeActive: active,
+      childCount: shell.runningSubagentCount ?? 0,
+      startedAt,
+      completedAt,
+      updatedAt,
+      sortTimeMs: Math.max(
+        dateTimeEpochMs(startedAt),
+        dateTimeEpochMs(completedAt),
+        dateTimeEpochMs(shell.updatedAt),
+        dateTimeEpochMs(shell.createdAt),
+      ),
+    });
+  }
+
+  if (extraRows.length === 0) return input.existingRows;
+
+  extraRows.sort((left, right) => {
+    if (left.subtreeActive !== right.subtreeActive) return left.subtreeActive ? -1 : 1;
+    if (left.sortTimeMs !== right.sortTimeMs) return right.sortTimeMs - left.sortTimeMs;
+    return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
+  });
+
+  return [...input.existingRows, ...extraRows];
 }
 
 /** Builds the bucketed Overview model and aggregated PR list for a Coordinator thread. */
