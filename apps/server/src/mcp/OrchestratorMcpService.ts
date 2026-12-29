@@ -222,6 +222,8 @@ const DEFAULT_THREAD_LIST_LIMIT = 10;
 const DEFAULT_THREAD_READ_LIMIT = 10;
 const DEFAULT_THREAD_RUN_LIMIT = 1;
 const DEFAULT_THREAD_ITEM_MAX_CHARS = 500;
+// Project Coordinators read full worker replies so trailing questions/warnings are not cut off at 500 chars.
+const COORDINATOR_THREAD_ITEM_MAX_CHARS = 12_000;
 const THREAD_READ_TRUNCATED_NOTE =
   "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset=nextTextOffset`.";
 const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
@@ -4462,7 +4464,11 @@ const make = Effect.gen(function* () {
       );
       const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
-      const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
+      const maxChars =
+        input.maxCharsPerItem ??
+        (parent?.thread.interactionMode === "coordinator" && view === "messages"
+          ? COORDINATOR_THREAD_ITEM_MAX_CHARS
+          : DEFAULT_THREAD_ITEM_MAX_CHARS);
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
       const visible = yield* threadManagement
         .getTimelinePage(shell.id, {

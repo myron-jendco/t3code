@@ -402,7 +402,9 @@ const EXPLICIT_USER_DECISION_PATTERNS: ReadonlyArray<RegExp> = [
   /\b(?:which|what)\s+(?:option|replacement|approach|direction|one|path|model)\s+(?:should|would|do)\s+(?:i|we|you)\b/i,
   /\breply\s+(?:with\s+)?["'“][^"'”]+["'”]/i,
   /\bhow\s+would\s+you\s+like\s+(?:me\s+)?to\s+proceed\b/i,
-  /\b(?:please\s+)?(?:confirm|choose|pick|let\s+me\s+know)\s+(?:which|how|whether|if\s+you|before)\b/i,
+  /\b(?:please\s+)?(?:confirm|choose|pick|let\s+me\s+know)\s+(?:with\s+(?:the\s+)?user|which|how|whether|if\s+you|before)\b/i,
+  /\b(?:please\s+)?(?:confirm|clarify)\s*:/i,
+  /\b(?:needs?|awaiting|waiting\s+(?:for|on))\s+(?:the\s+)?(?:user(?:'s)?|your)\s+(?:confirmation|clarification|decision|input|approval)\b/i,
   /\b(?:want|would\s+you\s+like)\s+me\s+to\b[^.!?\n]*\?/i,
   /\bshould\s+i\b[^.!?\n]*\?/i,
 ];

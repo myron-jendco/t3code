@@ -271,6 +271,12 @@ describe("coordinatorOverview", () => {
     assert.equal(assistantTextAwaitsUserDecision(questionText), true);
     assert.equal(
       assistantTextAwaitsUserDecision(
+        '**Please confirm with the user:** I had asked about closing "#5 **to** #8", meaning all four, and this request says "#5 **and** #8".',
+      ),
+      true,
+    );
+    assert.equal(
+      assistantTextAwaitsUserDecision(
         "Finished audit. PR #12 is open.\n```ts\nconst x = a ? b : c;\n```",
       ),
       false,
