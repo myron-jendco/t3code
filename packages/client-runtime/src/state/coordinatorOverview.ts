@@ -936,6 +936,7 @@ export interface CoordinatorProjectCardSummary {
   readonly coordinatorThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly latestCoordinatorThread: EnvironmentThreadShell | null;
   readonly activeCoordinatorCount: number;
+  readonly activeThreadCount: number;
   readonly needsYouCount: number;
   readonly openPullRequestCount: number;
   readonly totalThreadCount: number;
@@ -973,6 +974,7 @@ export function deriveCoordinatorProjectDirectory(input: {
       .sort((left, right) => parseTimestamp(right.updatedAt) - parseTimestamp(left.updatedAt));
 
     let activeCoordinatorCount = 0;
+    let activeThreadCount = 0;
     let needsYouCount = 0;
     const seenPrKeys = new Set<string>();
     let latestMs = parseTimestamp(project.updatedAt);
@@ -984,13 +986,15 @@ export function deriveCoordinatorProjectDirectory(input: {
         latestMs = updatedMs;
         lastActivityAt = thread.updatedAt;
       }
-      if (
-        thread.interactionMode === "coordinator" &&
-        (thread.runtime?.status === "running" ||
-          thread.runtime?.status === "starting" ||
-          (thread.runningSubagentCount ?? 0) > 0)
-      ) {
-        activeCoordinatorCount += 1;
+      const isThreadActive =
+        thread.runtime?.status === "running" ||
+        thread.runtime?.status === "starting" ||
+        (thread.runningSubagentCount ?? 0) > 0;
+      if (isThreadActive) {
+        activeThreadCount += 1;
+        if (thread.interactionMode === "coordinator") {
+          activeCoordinatorCount += 1;
+        }
       }
       if (
         thread.hasPendingApprovals ||
@@ -1013,6 +1017,7 @@ export function deriveCoordinatorProjectDirectory(input: {
       coordinatorThreads,
       latestCoordinatorThread: coordinatorThreads[0] ?? null,
       activeCoordinatorCount,
+      activeThreadCount,
       needsYouCount,
       openPullRequestCount: seenPrKeys.size,
       totalThreadCount: projectThreads.length,
@@ -1052,12 +1057,12 @@ export function filterAndSortCoordinatorProjects(
     if (sort === "activity") {
       const leftScore =
         left.needsYouCount * 100 +
-        left.activeCoordinatorCount * 20 +
+        (left.activeCoordinatorCount + left.activeThreadCount) * 20 +
         left.coordinatorThreads.length * 5 +
         left.openPullRequestCount;
       const rightScore =
         right.needsYouCount * 100 +
-        right.activeCoordinatorCount * 20 +
+        (right.activeCoordinatorCount + right.activeThreadCount) * 20 +
         right.coordinatorThreads.length * 5 +
         right.openPullRequestCount;
       if (rightScore !== leftScore) return rightScore - leftScore;

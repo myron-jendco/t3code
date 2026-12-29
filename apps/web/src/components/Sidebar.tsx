@@ -272,6 +272,7 @@ import {
   SidebarThreadGroup,
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
+import { CoordinatorProjectsSidebar } from "./sidebar/CoordinatorProjectsSidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -1011,7 +1012,20 @@ function readRouteThreadKey(router: AnyRouter): string | null {
   return ref === null ? null : scopedThreadKey(ref);
 }
 
-export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
+export default function Sidebar({
+  routeReveal,
+  projectsOnly = false,
+}: {
+  routeReveal: SidebarRouteReveal;
+  projectsOnly?: boolean;
+}) {
+  if (projectsOnly) {
+    return <CoordinatorProjectsSidebar />;
+  }
+  return <ClassicThreadSidebar routeReveal={routeReveal} />;
+}
+
+function ClassicThreadSidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
   const excludedIds = useUiStateStore((store) => store.sidebarExcludedEnvironmentIds);

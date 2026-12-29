@@ -478,9 +478,9 @@ export function AppSidebarLayout({
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
   } as CSSProperties;
-  const threadsLabel = gt`Threads`;
-  const sidebarArea = workspaceAreaProps("sidebar", 0, threadsLabel);
-  const threadSidebar = <ThreadSidebar routeReveal={sidebarRouteReveal} />;
+  const sidebarLabel = gt`Projects`;
+  const sidebarArea = workspaceAreaProps("sidebar", 0, sidebarLabel);
+  const threadSidebar = <ThreadSidebar routeReveal={sidebarRouteReveal} projectsOnly />;
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
@@ -500,7 +500,7 @@ export function AppSidebarLayout({
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"
-              aria-label={threadsLabel}
+              aria-label={sidebarLabel}
               resizable={{
                 collapseOnResize: true,
                 maxWidth: sidebarMaximumWidth,

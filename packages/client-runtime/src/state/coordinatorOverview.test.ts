@@ -461,6 +461,7 @@ describe("coordinatorOverview", () => {
     assert.equal(byActivity[0]?.needsYouCount, 1);
     assert.equal(byActivity[0]?.openPullRequestCount, 1);
     assert.equal(byActivity[0]?.activeCoordinatorCount, 1);
+    assert.equal(byActivity[0]?.activeThreadCount, 1);
 
     const searchFiltered = filterAndSortCoordinatorProjects(cards, "reviews", "recent");
     assert.equal(searchFiltered.length, 1);
